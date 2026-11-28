@@ -27,7 +27,7 @@
 #      image from the Mac crash-looped the NAS (instalite-relay, 2026-10-18). The Mac never
 #      publishes. The docker driver pushes one manifest, no attestation, so keep-10 is 10 images.
 #   1b. Every docker call runs with a per-run DOCKER_CONFIG whose credential helper answers with
-#      gh's token (docker_as_gh): no docker login, no token on disk, nothing to go stale.
+#      gh's token (ghcr_as_gh, bin/_ghcr_lib.sh): no docker login, no token on disk, nothing to go stale.
 #   2. A flock per repo ($XDG_STATE_HOME/devkit-publish/<name>.lock), then everything below
 #      inside it, so two runs can never move `latest` out of order.
 #   3. M = origin/main (fetched), L = the commit `latest` was built from (its OCI revision
@@ -89,6 +89,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/_load_lib.sh"
 # shellcheck source=bin/_cadence_lib.sh  # cadence_minutes, cadence_due, cadence_mark, cadence_utc
 . "$HERE/_cadence_lib.sh"
+# shellcheck source=bin/_ghcr_lib.sh  # ghcr_as_gh, ghcr_user
+. "$HERE/_ghcr_lib.sh"
 
 KEEP_IMAGES=10
 RED_HOURS=24
@@ -153,7 +155,10 @@ check_host() {
   [ "$arch" = x86_64 ] \
     || env_error "this host is $arch; images publish only from a native amd64 host (the publisher host), never the Mac: an arm64 image crash-looped the NAS (instalite-relay, 2026-10-18)"
   SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/publish.XXXXXX") || env_error "mktemp failed"
-  docker_as_gh
+  # Every docker call from here on (the daemon checks, the build make runs, inspect, push,
+  # imagetools, the prune's manifest reads, the cleanup's image rm); the host's config has no other
+  # context, proxy or registry login to lose.
+  ghcr_as_gh "$SCRATCH" || env_error "cannot set up the docker config in $SCRATCH"
   # Down is exit 2 with the summary line; the guard alone would exit 1 without it.
   devkit_docker_check publish || env_error "$DEVKIT_DOCKER_ERROR"
   devkit_docker_guard publish
@@ -179,27 +184,9 @@ read_main() {
   [[ "$IMAGE" =~ ^ghcr\.io/[a-z0-9_.-]+/[a-z0-9_.-]+$ ]] || env_error "PUBLISH_IMAGE=$IMAGE is not ghcr.io/<owner>/<name>"
   cadence_minutes "$plan" || env_error "main's plan: $CADENCE_ERROR"
   CHECK_MINUTES=$CADENCE_MINUTES
-  ghcr_user
+  ghcr_user "$IMAGE"
   echo "PUBLISH main: $SHA7 ($IMAGE)"
 }
-
-# docker_as_gh: every docker call from here on (the daemon checks, the build make runs, inspect,
-# push, imagetools, the prune's manifest reads, the cleanup's image rm) runs with a docker config
-# private to this run whose only content routes ghcr.io to docker_credential_gh.sh, which answers
-# with gh's current token. No token is written anywhere, and the host's ~/.docker/config.json is
-# never read: on 2026-10-29 its month-old login still pushed to existing packages but was denied
-# creating kitchen's first one. Set before the daemon checks, so every call sees the same
-# (default) context; the host's config has no other context, proxy or registry login to lose.
-docker_as_gh() {
-  export DOCKER_CONFIG=$SCRATCH/docker
-  mkdir -p "$DOCKER_CONFIG" "$SCRATCH/bin" || env_error "cannot create $DOCKER_CONFIG"
-  echo '{"credHelpers":{"ghcr.io":"devkit-gh"}}' >"$DOCKER_CONFIG/config.json"
-  ln -s "$HERE/docker_credential_gh.sh" "$SCRATCH/bin/docker-credential-devkit-gh" || env_error "cannot link the credential helper"
-  PATH=$SCRATCH/bin:$PATH
-}
-
-# The helper's Username: the image's owner, the account gh's token is issued to (read_main).
-ghcr_user() { local owner=${IMAGE#ghcr.io/}; export DEVKIT_GHCR_USER=${owner%%/*}; }
 
 # read_latest: LATEST_DIGEST and the label naming its commit (LATEST_LABEL), "" when there is no
 # `latest` tag. Any other registry error is a failure, never "no latest".

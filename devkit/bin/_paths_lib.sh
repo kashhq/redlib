@@ -39,7 +39,7 @@ DEVKIT_AREA_ORDER="docs backend frontend native tooling other"
 # checkout, main's copy), the guards ci-quick runs (devkit-check, docs/toolchain/workflows/
 # release/ci-targets checks, own-commit, ios-check, hooks_check, bats_assert_check and their libs), and fleet
 # operations run from a devkit checkout or after merge (sync, new, monthly audit, the publisher
-# publish.sh with ship_tag.sh, registry_prune.sh and _cadence_lib.sh, the nightly dependency merge and its vuln_watch.py), machine setup (install_gh_shim.sh, whose --check
+# publish.sh with ship_tag.sh, registry_prune.sh, _ghcr_lib.sh and _cadence_lib.sh, release_tag.sh (a person cuts a release at a checkout), the nightly dependency merge and its vuln_watch.py), machine setup (install_gh_shim.sh, whose --check
 # the scorecard reads; install_dependency_merge.sh, install_monthly_audit.sh, _launchd_job_lib.sh,
 # install_publisher_deadman.sh with the hourly publisher_deadman.sh it installs, install_main_check.sh
 # with the main_check.sh it schedules and its _commit_status_lib.sh, _checkouts_lib.sh, the scan both scheduled jobs share,
@@ -50,7 +50,7 @@ DEVKIT_TOOLING_BIN="gate.sh _paths_lib.sh
   devkit-check.sh _vendor_paths.sh _topology_lib.sh docs_check.sh toolchain_check.sh ci_targets_check.sh
   _makefile_lib.sh workflows_check.sh _workflows_lib.sh release_check.sh _dockerfile_lib.sh
   _gitattributes_lib.sh _trailer_lib.sh own_commit_check.py _dockerignore.py py_cognitive_lint.py changed_lint.py _changed_files.py
-  devkit-sync.sh devkit-new.sh monthly_audit.sh dead_alert_audit.py ship_tag.sh publish.sh check_tree.sh _cadence_lib.sh _issue_lib.sh docker_credential_gh.sh registry_prune.sh scorecard.py agent_cost.py secrets_check.sh migration_check.py
+  devkit-sync.sh devkit-new.sh monthly_audit.sh dead_alert_audit.py ship_tag.sh release_tag.sh _ghcr_lib.sh publish.sh check_tree.sh _cadence_lib.sh _issue_lib.sh docker_credential_gh.sh registry_prune.sh scorecard.py agent_cost.py secrets_check.sh migration_check.py
   pr_merge.sh merge_rules.sh pr_create.sh _gh_repo_lib.sh codex_review.py review_rules.sh pr_review.sh _merge_carry.sh decisions_merge.py bite.py _repo_identity.py _renovate.py install_gh_shim.sh
   dependency_merge.sh _dependency_pr.py vuln_watch.py install_dependency_merge.sh install_monthly_audit.sh _launchd_job_lib.sh job_launcher.sh
   publisher_deadman.sh install_publisher_deadman.sh main_check.sh install_main_check.sh _commit_status_lib.sh _checkouts_lib.sh

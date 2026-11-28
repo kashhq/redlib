@@ -64,11 +64,46 @@ head=$now
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/devkit-review.XXXXXX") || exit 2
 trap 'rm -rf "$TMP"' EXIT
-if ! gh pr view "$PR" --repo "$SLUG" --json title,body --jq '"# " + .title + "\n\n" + .body + "\n"' >"$TMP/input" \
-    || ! gh pr diff "$PR" --repo "$SLUG" >>"$TMP/input"; then
-  echo "review: cannot read PR #$PR's diff (gh above)" >&2
+# local_diff: the PR's diff computed here, for a PR GitHub will not diff (`gh pr diff` answers HTTP
+# 406 past 20000 lines, `PullRequest.diff too_large`). The head goes into a ref this script owns,
+# never FETCH_HEAD, which parallel work overwrites; it must be the head already read, else the
+# review would judge code the record does not name (exit 1, like a push mid-review).
+local_diff() {
+  local ref=refs/devkit-review/pr-$PR base_ref=refs/devkit-review/base-$PR base fetched rc=0
+  # The PR's own base, as `gh pr diff` uses it, fetched fresh beside the head (fetch_main also
+  # refreshes origin/main); both refs are deleted on the way out so none pile up.
+  base=$(gh pr view "$PR" --repo "$SLUG" --json baseRefName --jq .baseRefName) && [ -n "$base" ] || return 2
+  fetch_main "$ROOT" "+refs/pull/$PR/head:$ref" "+refs/heads/$base:$base_ref" || return 2
+  if ! fetched=$(git -C "$ROOT" rev-parse --verify -q "$ref"); then
+    rc=2
+  elif [ "$fetched" != "$head" ]; then
+    echo "review: refused: PR #$PR's fetched head ${fetched:0:12} is not the reviewed ${head:0:12}; make review PR=$PR again" >&2
+    rc=1
+  else
+    # Plain unified diff whatever the user's config says: the file count reads `^diff --git a/`.
+    git -C "$ROOT" diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ \
+      "$(git -C "$ROOT" merge-base "$base_ref" "$ref")" "$ref" || rc=2
+  fi
+  git -C "$ROOT" update-ref -d "$ref" 2>/dev/null || true
+  git -C "$ROOT" update-ref -d "$base_ref" 2>/dev/null || true
+  return "$rc"
+}
+
+if ! gh pr view "$PR" --repo "$SLUG" --json title,body --jq '"# " + .title + "\n\n" + .body + "\n"' >"$TMP/input"; then
+  echo "review: cannot read PR #$PR's title and body (gh above)" >&2
   exit 2
 fi
+if gh pr diff "$PR" --repo "$SLUG" >"$TMP/diff"; then
+  echo "review: diff from GitHub" >&2
+else
+  local_diff >"$TMP/diff"
+  case $? in
+    0) echo "review: GitHub would not diff PR #$PR (gh above); diff computed locally against its base" >&2 ;;
+    1) exit 1 ;;
+    *) echo "review: cannot read PR #$PR's diff (gh above, and a local diff failed)" >&2; exit 2 ;;
+  esac
+fi
+cat "$TMP/diff" >>"$TMP/input"
 "$DEVKIT_PYTHON" -I "$HERE/codex_review.py" prior "$SLUG" "$PR" "$head" "$TMP/prior" >"$TMP/earlier" \
   || { echo "review: cannot read PR #$PR's earlier findings (above)" >&2; exit 2; }
 echo "review: PR #$PR head ${head:0:12}: $REVIEWER over $(grep -c '^diff --git' "$TMP/input") file(s), $(grep -c '^- `' "$TMP/earlier") earlier finding(s) to judge"

@@ -49,7 +49,8 @@ What each path is; [AGENTS.md](AGENTS.md) holds the invariants that tie them tog
 | `bin/publish.sh` | `<repo-checkout> [--ungated <reason>]`, run as the repo's `publish` target by the publisher host's timer: checks every new commit of origin/main with `check_tree.sh` and moves `latest` to the newest one that passes, when an image input changed, after `ci-image` + `ci-smoke` at it on native amd64. See "Publish". |
 | `bin/check_tree.sh` | `<sha> [--repo <checkout>] [--log-dir <dir>]`: every job of that commit's plan on a clean worktree; `CHECK <job> PASS|FAIL|SKIPPED`, `CHECK VERDICT PASS|FAIL head=<sha>`. A flake retried once (`flaky` issue, unless its first run failed on the box, a network failure included; a later run on which that job passes first try closes its flaky issues, naming the commit); the metrics ratchet is no job here (report only, 2026-11-13). publish.sh and main_check.sh run it. |
 | `bin/main_check.sh`, `bin/_commit_status_lib.sh` | `[--root <dir>]... [--repos a,b]`, every 10 min on the Mac (`bin/install_main_check.sh` once): `check_tree.sh` at a new origin main of every checkout whose plan is not `DEPLOY_KINDS=image` alone, once per cadence window; the verdict is the commit's `main-check` status; `MAIN <repo> <sha7> pass|fail|up-to-date|waiting|error`. Deploys nothing. See "Deploy kinds". |
-| `bin/registry_prune.sh` | `<ghcr.io/owner/name> [--keep N] [--dry-run]`: GHCR retention in images, not package versions: the newest N `sha-*` images, everything since, `latest`, and every manifest they reference. publish.sh runs it. |
+| `bin/registry_prune.sh` | `<ghcr.io/owner/name> [--keep N] [--dry-run]`: GHCR retention in images, not package versions: the newest N `sha-*` images, everything since, `latest`, every release (a `0.1.0` or `0.1` tag), and every manifest they reference. publish.sh runs it. |
+| `bin/release_tag.sh` | `<version> [<commit>] [--dry-run]`, the repo's `release` target: names an already-shipped commit `v<version>` (git tag, image tags `<version>` and `<major>.<minor>`, GitHub Release with the squash titles since the last one). See "Releases". |
 | `bin/ship_tag.sh` | `<owner/repo> <sha> [--date YYYY-MM-DD]`: the deploying step marks a main commit shipped with the annotated tag `ship-<date>-<sha7>` via `gh api` (no clone). Idempotent for the same sha, refuses another, survives a create race; prints `SHIP_TAG=<tag>`. Needs `contents: write`. |
 | `bin/release_check.sh` | Guard for `ci-quick`: the image is the only source of `APP_VERSION`. Dockerfile final stage has the ARG, ENV and OCI `image.version` LABEL; no compose file sets it under `environment:`; every workflow step that pushes an image passes it as a build arg. Every Dockerfile (root and one level down): a non-root final `USER` may `EXPOSE` and health-check only ports >= 1024 (the NAS kernel refuses a privileged bind; Orbit was down 16 h on 2026-10-13). |
 | `bin/workflows_check.sh`, `bin/_workflows_lib.sh` | Guard for `ci-quick`: Actions follows the minutes and supply-chain rules. Every `uses:` is a commit SHA with a `# vX.Y.Z` comment (devkit reusable workflows may float on `@main`). A `pull_request` workflow runs one job, skips drafts, cancels superseded runs and ignores `**.md`; more jobs need a top-level `# workflows-check: multi-job ok: <reason>`. A job pushing an image on main runs with `cancel-in-progress: false`. Every `runs-on:` names a versioned image (`ubuntu-24.04`), never a `-latest` label. A PR job running `make ci-quick` checks out with `fetch-depth: 0`, so `origin/main` resolves for `changed_lint.py`. The lib's push-step detection is shared with `release_check.sh`. |
@@ -996,6 +997,25 @@ one literal plan line, `publish: ; devkit/bin/publish.sh .`, `ci-image` that onl
 Then one homelab line in the homelab repo's publish list, and its Actions publish job deleted in
 the same window, so exactly one thing moves `latest`.
 
+### Releases
+
+A release is a name for a commit that already shipped, never a build (decisions 2026-11-25).
+The repo's `release` target (`VERSION=0.1.0 [SHA=<commit>] [DRY_RUN=1]`), run by a person at its
+checkout, runs `bin/release_tag.sh`: the commit (default: the newest `ship-*` tag's) must carry a `ship-*`
+tag; its `sha-<7>` image gets the tags `0.1.0` and `0.1` (`imagetools create`, the same digest, so
+`APP_VERSION` stays the bare sha7), the annotated tag `v0.1.0` is pushed, and a GitHub Release
+carries the squash titles since the previous `v*` tag. The order is tag push (the atomic claim of
+the version), image tags, Release; a failure after the claim is fixed by rerunning the same command:
+when origin's `v0.1.0` names the same commit it skips the tag, redoes the image tags and creates the
+Release unless one exists, and when it names another commit it refuses and moves nothing. It also
+refuses a commit already released, a version below one in the same `<major>.<minor>`, and a commit
+older than one (the floating `0.1` tag never moves back). Origin's tags are read into
+`refs/release-origin/tags/*`, never over local tags. `DRY_RUN=1` checks all
+of it and prints every command and the notes. `registry_prune.sh` keeps any version carrying a
+release tag (`<major>.<minor>[.<patch>]`, parts 0-999 with no leading zero:
+`bin/_ghcr_lib.sh`), so a self-hoster's `:0.1` never disappears; any other non-`sha-*` tag
+(a date tag) still ages out. Moving image tags needs gh's token to carry `write:packages`.
+
 ### Deploy kinds
 
 Every plan names how its main ships, and so what proves it, in one literal line read without
@@ -1031,6 +1051,27 @@ A `hosted` repo whose host deploys a branch gets only checked commits with one l
 verdict the main check fast-forwards origin's `<branch>` to the checked commit (a plain push,
 never forced, never `main`), retried each tick until it lands; a red commit never moves it. The
 urgent path is a person's `git push origin main:<branch>`, which the check leaves in place.
+
+A plan that deploys a branch and migrates a database it does not migrate itself holds the branch
+until production has the commit's migrations, with two more literal lines (devkit #492):
+`DEPLOY_MIGRATIONS=<path>`, a self-contained executable script in the repo (a shebang, no sibling
+file) that prints production's applied-migration count, read-only (rollcall's runs `sops exec-env`
+and a `select count(*) from drizzle.__drizzle_migrations`), and `DEPLOY_MIGRATIONS_DIR=<dir>`
+(default `drizzle`), whose `*.sql` files directly inside are the migrations. Before it moves
+`<branch>` to a green commit M (never when `<branch>` already contains M), the main check counts
+those files in M's tree (`git ls-tree`, never a working tree), copies the script out of M and runs
+it with main_check.sh's own environment (the LaunchAgent's), stdin `/dev/null`, cwd a fresh empty
+directory, in a process group of its own that is killed whole when the run ends, for at most 60 s
+(`DEVKIT_MAIN_CHECK_MIGRATIONS_TIMEOUT` overrides it, for tests only). A count below the files holds the branch as `migrations behind: <n>
+applied, <files> in <dir>/ at <sha7>`; a script that fails, times out or prints anything but one
+whole number (whitespace around it aside) holds it as `migration count unknown (the box, not the
+commit): …`; a script or directory missing from M as `DEPLOY_MIGRATIONS misdeclared: …`. Never
+an advance on doubt. The reason is in the `MAIN` line and, for these holds alone, the commit's
+`main-check` status (still `success`: the code is green), posted only when it changes; the next
+tick tries again, and a status GitHub refuses never holds the push. Nothing the script prints is
+ever shown: stdout is read only as the number, stderr goes only to
+`~/.local/state/devkit-main-check/<repo>.migrations.err` (mode 600). Without `DEPLOY_BRANCH` the
+lines do nothing.
 
 ## Deploy
 
