@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # Provide the Node a repo declares in .nvmrc, for gates and hooks on machines whose PATH node
-# is another MAJOR (the Mac runs 25, CI and the images run 22; Node 25's default
+# is another version (the Mac runs 25, CI and the images run 22; Node 25's default
 # Web Storage stub broke every vitest suite in Orbit #40 / locus #91).
 #
 # Usage: devkit/bin/node_toolchain.sh <repo-root>
-#   Prints the bin directory to prepend to PATH, or nothing when PATH's node is the same major
-#   (owner 2026-11-13: a 22.20 runs what a 22.23.3 does; a minor mismatch caught nothing).
+#   Prints the bin directory to prepend to PATH, or nothing when PATH's node IS the pinned version.
+#   Exact, not the major (owner 2026-11-24, superseding the 2026-11-13 "holds the major"): closet's
+#   tiers ran a 22.20.0 against a 22.23.3 pin and a vitest fork aborted in
+#   Http2Session::~Http2Session(), code 22.23.2 fixed (CVE-2026-56846, CVE-2026-56848).
 #   Exit 0 ok, 1 cannot provide (no .nvmrc, a download or checksum failure), 2 usage, 3 the
 #   tree's own fault: .nvmrc holds no exact version (check_tree.sh calls that commit red).
 #
 # Installs land in $XDG_DATA_HOME/devkit/node/v<ver> (default ~/.local/share/devkit/node),
 # downloaded from nodejs.org over HTTPS and verified against that release's SHASUMS256.txt.
-# .nvmrc must hold an exact version (22.23.3 or v22.23.3): it names what a machine WITHOUT the
-# major downloads, so two such machines still resolve one Node.
+# .nvmrc must hold an exact version (22.23.3 or v22.23.3): it names what every machine runs.
 # DEVKIT_OFFLINE=1 refuses to download and fails loudly when the cache is cold.
 set -euo pipefail
 
@@ -26,8 +27,7 @@ case "$VERSION" in
   *) echo "node_toolchain: .nvmrc must hold an exact version (got '$VERSION')" >&2; exit 3 ;;
 esac
 
-MAJOR=${VERSION%%.*}
-if command -v node >/dev/null && [ "$(node --version 2>/dev/null | sed -E 's/^v([0-9]+)\..*/\1/')" = "$MAJOR" ]; then
+if command -v node >/dev/null && [ "$(node --version 2>/dev/null)" = "v$VERSION" ]; then
   exit 0
 fi
 

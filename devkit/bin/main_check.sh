@@ -29,8 +29,9 @@
 # by the slot pool, so it never runs beside a lane's tests over capacity), then by its exit:
 #   0  pass: recorded; M gets the `main-check` status success (_commit_status_lib.sh); a plan
 #      with a literal DEPLOY_BRANCH=<branch> line gets origin's <branch> fast-forwarded to M
-#      (advance_deploy_branch: never forced, never main); and the Mac's open main-red issues
-#      close, naming M
+#      (deploy_decide, deploy_push: never forced, never main; held, saying why in the status,
+#      while a DEPLOY_MIGRATIONS count says production lacks a migration M holds); and the
+#      Mac's open main-red issues close, naming M
 #   1  fail: recorded; M gets `main-check` failure, and the first bad commit (M, or the first red
 #      one since the last pass, which a red M keeps) gets one main-red issue `main is red on the
 #      Mac at <sha7>: <jobs>` (_issue_lib.sh devkit_main_red_file, publish.sh's), whose body names
@@ -156,16 +157,92 @@ own_clone() {
   return 0
 }
 
-# advance_deploy_branch <repo> <plan> <main>: move origin's DEPLOY_BRANCH (the plan's literal line;
-# none: nothing) to the green <main>, setting DEPLOYED to what it did; 1 with DEPLOYED the reason
-# when it cannot. Why (owner 2026-11-02): a host that deploys every push to main (Vercel) shipped
-# commits nothing had checked; told to deploy that branch instead, it ships only what passed
-# here. A plain push, never forced: a branch someone moved past <main> by hand (the urgent path,
-# `git push origin main:<branch>`) is left there, and one moved off main's history is refused.
-advance_deploy_branch() {
-  local repo=$1 m=$3 branch tip
-  DEPLOYED=''
-  branch=$(gate_plan_literal "$2" DEPLOY_BRANCH)
+# A plan's DEPLOY_MIGRATIONS=<path> literal names a script in M's tree that prints production's
+# applied-migration count (devkit #492: rollcall's production ran for 3½ weeks against a column
+# its migration 0022 adds, never applied). The count is compared with the `*.sql` blobs directly
+# in DEPLOY_MIGRATIONS_DIR (a literal, default `drizzle`) in M's tree, never the working tree.
+# The script runs under `sops exec-env`, so what it prints is secret until parsed: its stdout is
+# read only as one whole number, its stderr only ever goes to the private file
+# $STATE/<name>.migrations.err, and neither is ever echoed. It runs as copied out of M (so it is
+# self-contained: no sibling file beside it), with main_check.sh's own environment (the
+# LaunchAgent's), stdin /dev/null, cwd a fresh empty directory, in a process group of its own,
+# for at most MIGRATIONS_TIMEOUT seconds. DEVKIT_MAIN_CHECK_MIGRATIONS_TIMEOUT overrides that for
+# tests only (tests/main_check_contract.bats), never in a plan, a plist or a person's shell.
+MIGRATIONS_TIMEOUT=${DEVKIT_MAIN_CHECK_MIGRATIONS_TIMEOUT:-60}
+[[ "$MIGRATIONS_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || { echo "main_check: DEVKIT_MAIN_CHECK_MIGRATIONS_TIMEOUT must be a whole number of seconds >= 1 (got '$MIGRATIONS_TIMEOUT')" >&2; exit 2; }
+readonly MIGRATIONS_TIMEOUT
+
+# deploy_migrations_ready <repo> <name> <plan> <main>: 0 when the plan has no DEPLOY_MIGRATIONS,
+# or production has applied at least as many migrations as <main>'s tree holds; 1 with
+# MIGRATIONS_HOLD the reason otherwise, `migrations behind: …` or, when the count cannot be
+# read, `migration count unknown (the box, not the commit): …`. Never advance on doubt.
+deploy_migrations_ready() {
+  local repo=$1 name=$2 m=$4 cmd dir files work rc=0 applied unknown='migration count unknown (the box, not the commit)'
+  MIGRATIONS_HOLD=''
+  cmd=$(gate_plan_literal "$3" DEPLOY_MIGRATIONS)
+  [ -n "$cmd" ] || return 0
+  dir=$(gate_plan_literal "$3" DEPLOY_MIGRATIONS_DIR)
+  dir=${dir:-drizzle}
+  dir=${dir%/}
+  files=$(git -C "$repo" ls-tree "$m" -- "$dir/" | awk -F '\t' '$1 ~ / blob / && $2 ~ /\.sql$/' | wc -l | tr -d ' ')
+  [ "$files" -gt 0 ] || { MIGRATIONS_HOLD="DEPLOY_MIGRATIONS misdeclared: ${m:0:7} has no $dir/*.sql"; return 1; }
+  work=$(mktemp -d "$STATE/$name.migrations.XXXXXX") || { MIGRATIONS_HOLD="$unknown: cannot make a directory under $STATE"; return 1; }
+  chmod 700 "$work"
+  if ! git -C "$repo" show "$m:$cmd" >"$work/count" 2>/dev/null; then
+    rm -rf "$work"
+    MIGRATIONS_HOLD="DEPLOY_MIGRATIONS misdeclared: $cmd is not in ${m:0:7}'s tree"
+    return 1
+  fi
+  chmod 700 "$work/count"
+  mkdir "$work/cwd"
+  ( umask 077; : >"$STATE/$name.migrations.err" )
+  devkit_with_timeout "$MIGRATIONS_TIMEOUT" run_migrations_count "$work" "$STATE/$name.migrations.err" || rc=$?
+  applied=$(cat "$work/out" 2>/dev/null)
+  rm -rf "$work"
+  applied=${applied#"${applied%%[![:space:]]*}"}
+  applied=${applied%"${applied##*[![:space:]]}"}
+  case $rc in
+    0) ;;
+    124) MIGRATIONS_HOLD="$unknown: the count command timed out after ${MIGRATIONS_TIMEOUT}s"; return 1 ;;
+    *) MIGRATIONS_HOLD="$unknown: the count command failed (exit $rc)"; return 1 ;;
+  esac
+  # At most 9 digits, so the comparison never overflows; the output itself is never shown.
+  [[ "$applied" =~ ^[0-9]{1,9}$ ]] || { MIGRATIONS_HOLD="$unknown: the count command printed no whole number"; return 1; }
+  [ "$((10#$applied))" -ge "$files" ] && return 0
+  MIGRATIONS_HOLD="migrations behind: $((10#$applied)) applied, $files in $dir/ at ${m:0:7}"
+  return 1
+}
+
+# run_migrations_count <work dir> <stderr file>: deploy_migrations_ready's one run of the script,
+# under devkit_with_timeout. `set -m` starts it in a process group of its own (its pid is the
+# group's id), killed whole when the run ends however it ends, the timeout's TERM included: the
+# timeout's tree walk misses a child that left the tree (reparented to init), and a count
+# (sops exec-env, psql) must never run on against production once it is judged.
+run_migrations_count() {
+  local pid rc=0
+  set -m
+  ( cd "$1/cwd" && exec "$1/count" ) </dev/null >"$1/out" 2>>"$2" &
+  pid=$!
+  set +m
+  trap 'kill -KILL -- "-$pid" 2>/dev/null' TERM
+  wait "$pid" || rc=$?
+  kill -KILL -- "-$pid" 2>/dev/null
+  return "$rc"
+}
+
+# deploy_decide <repo> <name> <plan> <main>: what a green <main> does to origin's DEPLOY_BRANCH
+# (the plan's literal line; none: nothing). Sets DEPLOY_PUSH to the branch to push <main> to, ''
+# when nothing is pushed, and DEPLOYED to what to say; 1 with DEPLOYED the reason when the branch
+# is held, and DEPLOY_PUBLIC that reason too when it is a migration hold, the one kind the public
+# main-check status names (any other stays in the local MAIN line). Why (owner 2026-11-02): a host that deploys every push to main (Vercel) shipped commits
+# nothing had checked; told to deploy that branch instead, it ships only what passed here. A
+# branch someone moved past <main> by hand (the urgent path, `git push origin main:<branch>`) is
+# left there, and needs no migration count; one behind <main> is held while production lacks a
+# migration <main> holds (deploy_migrations_ready).
+deploy_decide() {
+  local repo=$1 m=$4 branch tip
+  DEPLOYED='' DEPLOY_PUSH='' DEPLOY_PUBLIC=''
+  branch=$(gate_plan_literal "$3" DEPLOY_BRANCH)
   [ -n "$branch" ] || return 0
   [ "$branch" != main ] || { DEPLOYED="DEPLOY_BRANCH=main would deploy main itself; nothing pushed"; return 1; }
   git -C "$repo" fetch -q --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null \
@@ -175,28 +252,64 @@ advance_deploy_branch() {
     DEPLOYED="$branch at ${tip:0:7} already"
     return 0
   fi
-  git -C "$repo" push -q origin "$m:refs/heads/$branch" 2>"$STATE/${repo##*/}.push.err" \
-    || { DEPLOYED="cannot push $branch to ${m:0:7}: $(tr '\n' ' ' <"$STATE/${repo##*/}.push.err")"; return 1; }
-  DEPLOYED="$branch moved to ${m:0:7}"
+  if ! deploy_migrations_ready "$repo" "$2" "$3" "$m"; then
+    DEPLOYED="$branch held: $MIGRATIONS_HOLD" DEPLOY_PUBLIC="$branch held: $MIGRATIONS_HOLD"
+    return 1
+  fi
+  DEPLOY_PUSH=$branch
+}
+
+# deploy_push <repo> <main>: push <main> to origin's DEPLOY_PUSH, a plain push, never forced, so
+# a branch moved off main's history is refused; DEPLOYED says what it did, or why not with 1.
+deploy_push() {
+  local repo=$1 m=$2
+  git -C "$repo" push -q origin "$m:refs/heads/$DEPLOY_PUSH" 2>"$STATE/${repo##*/}.push.err" \
+    || { DEPLOYED="cannot push $DEPLOY_PUSH to ${m:0:7}: $(tr '\n' ' ' <"$STATE/${repo##*/}.push.err")"; return 1; }
+  DEPLOYED="$DEPLOY_PUSH moved to ${m:0:7}"
 }
 
 # sync_github <name> <repo> <slug> <main> pass|fail [<first bad>]: the verdict on GitHub, the
-# main-check status on <main>, a green one's deploy branch, and the main-red issues, setting SAID. A gh failure is retried at
-# every later tick of the same main ($STATE/<name>.synced holds the main whose sync went through),
-# never left until main moves. The status goes first: a job reading it (dependency_merge.sh) acts
-# on it, an issue only tells a person.
+# main-check status on <main>, a green one's deploy branch, and the main-red issues, setting SAID.
+# A gh failure is retried at every later tick of the same main ($STATE/<name>.synced holds the
+# main whose sync went through), never left until main moves. The status goes first: a job
+# reading it (dependency_merge.sh) acts on it, an issue only tells a person.
 sync_github() {
-  local name=$1 dir=$2 slug=$3 m=$4 first_bad=${6:-} jobs
+  local name=$1 dir=$2 slug=$3 m=$4 first_bad=${6:-} jobs held='' desc now retry='' posted=''
   if [ "$5" = pass ]; then
-    devkit_main_check_post "$slug" "$m" pass "main_check.sh: every job of its plan passes on the Mac" \
-      || { SAID="gh failed (above); no status posted, retried next tick"; return; }
-    SAID=$(devkit_main_red_heal "$slug" "main_check.sh on $(hostname): ${m:0:7} passes every job of its plan on the Mac; closing." "" "$WHERE") \
-      || { SAID="gh failed (above); none closed, retried next tick"; return; }
+    # Decided before the status, so a migration hold says why on the commit itself (state
+    # success: the code is green). The status, the heal and the push are each tried every tick
+    # until they land, and none waits on another: a status GitHub refuses never holds a deploy.
+    deploy_decide "$dir" "$name" "$STATE/$name.plan" "$m" || held=$DEPLOYED
+    desc="main_check.sh: every job of its plan passes on the Mac${DEPLOY_PUBLIC:+; $DEPLOY_PUBLIC}"
+    desc=${desc:0:140}
+    # Posted only when it differs from the one on <main>: GitHub keeps at most 1000 statuses per
+    # commit and context, and a hold can last weeks of ticks. An unreadable one is posted.
+    now=$(devkit_main_check_current "$slug" "$m") || now=''
+    if [ "$now" != "success $desc" ] && ! devkit_main_check_post "$slug" "$m" pass "$desc"; then
+      posted="gh failed (above); no status posted; " retry=1
+    fi
+    # Once per main ($STATE/<name>.healed): the issues a green main closes stay closed.
+    if [ "$(head -n 1 "$STATE/$name.healed" 2>/dev/null)" = "$m" ]; then
+      SAID="closed earlier"
+    elif SAID=$(devkit_main_red_heal "$slug" "main_check.sh on $(hostname): ${m:0:7} passes every job of its plan on the Mac; closing." "" "$WHERE"); then
+      echo "$m" >"$STATE/$name.healed"
+    else
+      SAID="gh failed (above); none closed" retry=1
+    fi
+    SAID=$posted$SAID
     # Last, so a push that keeps failing (a branch moved off main's history, a protected one)
-    # never holds the issues open; the sync is retried each tick, saying why, until it lands.
-    advance_deploy_branch "$dir" "$STATE/$name.plan" "$m" || { SAID="$SAID; deploy: $DEPLOYED; retried next tick"; return; }
-    [ -z "$DEPLOYED" ] || SAID="$SAID; deploy: $DEPLOYED"
+    # never holds the issues open.
+    if [ -n "$held" ]; then
+      SAID="$SAID; deploy: $held" retry=1
+    elif [ -n "$DEPLOY_PUSH" ] && ! deploy_push "$dir" "$m"; then
+      SAID="$SAID; deploy: $DEPLOYED" retry=1
+    elif [ -n "$DEPLOYED" ]; then
+      SAID="$SAID; deploy: $DEPLOYED"
+    fi
+    [ -z "$retry" ] || { SAID="$SAID; retried next tick"; return; }
   else
+    # A red verdict opens a main-red issue the next green one must close, even on this main.
+    rm -f "$STATE/$name.healed"
     jobs=$(sed -n 's/^CHECK VERDICT FAIL .*failed=//p' "$STATE/$name.check.out")
     devkit_main_check_post "$slug" "$m" fail "main_check.sh: failed on the Mac: ${jobs:-see the main-red issue}" \
       || { SAID="gh failed (above); no status posted, retried next tick"; return; }
@@ -253,6 +366,7 @@ judge() {
   case $rc in
     0)
       echo "$m pass" >"$STATE/$name"
+      rm -f "$STATE/$name.synced"   # a new verdict, even on the same main, is synced afresh
       sync_github "$name" "$repo" "$slug" "$m" pass
       echo "MAIN $name ${m:0:7} pass (main-red: $SAID)" ;;
     1)
@@ -261,6 +375,7 @@ judge() {
       # a pass; filing it again is a no-op while it is open (the title is the key).
       if [ "$prev" != fail ] || [ ! -f "$STATE/$name.red" ]; then first_bad=$m; cp "$out" "$STATE/$name.red"; fi
       echo "$m fail $first_bad" >"$STATE/$name"
+      rm -f "$STATE/$name.synced"
       sync_github "$name" "$repo" "$slug" "$m" fail "$first_bad"
       echo "MAIN $name ${m:0:7} fail ($(sed -n 's/^CHECK VERDICT FAIL .*failed=//p' "$out"); main-red: $SAID)" ;;
     *)

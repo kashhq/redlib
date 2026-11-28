@@ -66,7 +66,7 @@ is README.md "Architecture". Invariants of the design:
   mechanic belongs here; a new check belongs in the repo's Makefile.
 - Every gate job is a Makefile target the repo's workflows also call. Parity is structural.
 - One version string per toolchain per repo: `.nvmrc`, `.python-version`, `rust-toolchain.toml`,
-  all exact. CI reads them (`*-version-file`). Node is held by MAJOR (2026-11-13): a PATH node or a `FROM node:22.x` of the pin's major passes, only a download is exact. The gate (from the MERGED tree) and the hooks
+  all exact. CI reads them (`*-version-file`). Node on PATH is exact (2026-11-24): `node_toolchain.sh` uses it only when it is `v<.nvmrc>`, else provides the pinned one; an image's `FROM node:22.x` is still held by major, so a floating tag picks up patch releases at build. The gate (from the MERGED tree) and the hooks
   provision them through `toolchain_path.sh`, the one code path; never inline it again.
   `toolchain_check.sh` holds Dockerfiles, workflows and manifests to them. Never pin a
   toolchain version anywhere else. A package manager's pin is `package.json`'s `packageManager`
@@ -103,6 +103,10 @@ is README.md "Architecture". Invariants of the design:
   (`bin/_cadence_lib.sh`: the plan's `MAIN_CHECK_MINUTES`, default 180, at the slug's own minute),
   never an environment knob; `--recheck`/`--ungated` are the urgent path; anything else that
   checks main on a schedule uses the same lib.
+- A release names a ship, never makes one (2026-11-25): `bin/release_tag.sh` tags a commit that
+  has a `ship-*` tag and its existing `sha-<7>` image, and `registry_prune.sh` keeps a version
+  only for the release pattern (`bin/_ghcr_lib.sh` `DEVKIT_RELEASE_TAG_ERE`), never for any
+  non-`sha-*` tag. No build, workflow or publish step ever starts from a `v*` tag.
 - A problem with the box never reads as a bad commit: docker down, or a job failing its run and
   retry with a cause in check_tree's one `ENV_CAUSES` list (an OS or daemon message, or a build
   script naming a host tool or library the box lacks: cmake, libclang, an sdist's C headers), is
@@ -117,7 +121,9 @@ is README.md "Architecture". Invariants of the design:
   as the commit's `main-check` status (`_commit_status_lib.sh`, the one context name), and files
   and closes only its own `main-red` issues (`main is red on the Mac at …`, `_issue_lib.sh`).
   A plan's `DEPLOY_BRANCH=<branch>` is fast-forwarded to each green main, never forced: the one
-  way a host that deploys a branch (rollcall's Vercel production) ships only checked commits.
+  way a host that deploys a branch (rollcall's Vercel production) ships only checked commits,
+  and with `DEPLOY_MIGRATIONS=` it is held while production lacks a migration in the commit's tree
+  (README "Deploy kinds"): any doubt holds it, and nothing the count script prints is ever shown.
 - The nightly devkit sync (`bin/dependency_merge.sh`) is weekly: a repo syncs only once its
   `.devkit-rev` commit is `SYNC_MIN_AGE_DAYS` (7) older than the green target by commit date, or
   the oldest pending devkit commit is that old by the run's clock.

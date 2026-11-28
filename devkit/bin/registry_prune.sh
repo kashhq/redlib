@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # GHCR retention for one image: keep the newest <keep> `sha-*` images, everything pushed since
-# the oldest of them, the version `latest` names, and every manifest a kept one references;
-# delete the rest. Run by bin/publish.sh after each publish (replaces
+# the oldest of them, the version `latest` names, every release (a version carrying a release
+# tag such as `0.1.0` or `0.1`, bin/_ghcr_lib.sh DEVKIT_RELEASE_TAG_ERE) and every manifest a kept
+# one references; delete the rest. Run by bin/publish.sh after each publish (replaces
 # actions/delete-package-versions fleet-wide).
 #
 # Usage: devkit/bin/registry_prune.sh <ghcr.io/owner/name> [--keep N] [--dry-run]
@@ -19,11 +20,17 @@
 #   children are read from each kept version's raw manifest (every sha256 in it; a layer digest
 #   never names a package version, so over-reading keeps nothing extra). A manifest that cannot
 #   be read stops the run before any delete.
+# - A release is kept forever, however old (release_tag.sh adds its tags to a shipped sha-*
+#   image, devkit decisions 2026-11-25): a self-hoster pinned to `0.1` must still pull it. Only
+#   the release pattern is exempt, not every tag that is not sha-*: an old date-tagged finplat
+#   image still ages out. Its children are kept as any kept version's are.
 # - The cutoff is the oldest kept sha-* image's created_at, and everything newer stays (a
 #   date-tagged finplat image, a child pushed with its parent), so a run never deletes what a
 #   concurrent push just made.
 # - `gh api` with the token's delete:packages scope (homelab docs/credentials, the publisher host).
 set -uo pipefail
+# shellcheck source=bin/_ghcr_lib.sh  # DEVKIT_RELEASE_TAG_ERE
+. "$(dirname "${BASH_SOURCE[0]}")/_ghcr_lib.sh"
 
 usage() { echo "usage: $0 <ghcr.io/owner/name> [--keep N] [--dry-run]" >&2; exit 2; }
 die() { echo "registry_prune: $*" >&2; exit 1; }
@@ -58,10 +65,16 @@ if [ -z "$CUTOFF" ]; then
   exit 0
 fi
 
-# kept_digests: the digests of the versions kept outright (created at or after the cutoff, or
-# tagged latest), one per line.
+# kept_digests: the digests of the versions kept outright (created at or after the cutoff,
+# tagged latest, or carrying a release tag), one per line.
 kept_digests() {
-  awk -F'\t' -v cutoff="$CUTOFF" '$1 >= cutoff || $4 ~ /(^|,)latest(,|$)/ { print $3 }' <<<"$VERSIONS"
+  awk -F'\t' -v cutoff="$CUTOFF" -v release="$DEVKIT_RELEASE_TAG_ERE" '
+    function released(tags,  t, n, i) {
+      n = split(tags, t, ",")
+      for (i = 1; i <= n; i++) if (t[i] ~ release) return 1
+      return 0
+    }
+    $1 >= cutoff || $4 ~ /(^|,)latest(,|$)/ || released($4) { print $3 }' <<<"$VERSIONS"
 }
 
 # The kept set: kept_digests plus every digest their manifests reference.
@@ -88,4 +101,4 @@ done <<<"$VERSIONS"
 
 what=deleted
 [ "$DRY" = 0 ] || what='would delete'
-echo "PRUNE $PKG: $what $deleted of $TOTAL versions (kept the newest $KEEP sha-* images, all since $CUTOFF, latest, and what they reference)"
+echo "PRUNE $PKG: $what $deleted of $TOTAL versions (kept the newest $KEEP sha-* images, all since $CUTOFF, latest, releases, and what they reference)"
