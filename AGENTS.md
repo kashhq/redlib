@@ -37,7 +37,7 @@ Rust + hyper + Askama (server-rendered HTML), vanilla CSS/JS. No frontend framew
 - Comment styling: body text uses `--or-body` (82% mix), not the 66% visited tone. Depth = indentation first (20px/level), color ramp (`--or-d1..d5`) second.
 - Contrast is verified, not eyeballed: body text ≥ 7:1, accents ≥ 4.5:1 on `--post`. Key ratios are documented in comments next to the palettes in `style.css`.
 
-## CI and the merge path
+## CI and the PR gate
 
 - `Makefile` is the check API: `ci-quick` (devkit-check, toolchain-check, workflows-check, docs-check, release-check, `cargo fmt --check`, clippy `-D warnings -D clippy::cognitive_complexity`), `ci-unit` (`cargo test`, offline, under `devkit/bin/tier_guard.sh`, which only queues the tier on the machine's test pool: no time budget or test-count floor since devkit 2026-12-15, so after a cfg or feature change check the passed count did not drop), `ci-image` (build only: `Dockerfile` for the host's platform, so native arm64 on the Mac), `ci-smoke` (`scripts/ci/smoke_image.sh` under tier_guard: runs the image's `redlib --version` with no network and asserts it and the OCI version label equal `CI_BUILD_VERSION`), `publish` (publisher host only). Change a check there, never in the plan (`scripts/ci/gate_plan.sh`).
 - **A test that calls live Reddit gets `#[ignore = "hits live reddit"]`** (Reddit blocks runner IPs, so it would make every main check flaky). `make test-live` runs those serially; it gates nothing.

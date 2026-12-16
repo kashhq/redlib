@@ -208,7 +208,7 @@ git fetch upstream && git log --oneline main..upstream/main
 ## Documentation
 
 - [`docs/fork.md`](docs/fork.md): what the fork changes and why, the fork point and the upstream sync policy.
-- [`AGENTS.md`](AGENTS.md): architecture, conventions, CI and the merge path, for humans and agent sessions alike.
+- [`AGENTS.md`](AGENTS.md): architecture, conventions, CI and the PR gate, for humans and agent sessions alike.
 - [`docs/decisions.md`](docs/decisions.md): dated decisions, newest last.
 - [kashhq/devkit](https://github.com/kashhq/devkit): the fleet tooling behind the `make` checks and hooks, pinned in `.devkit-rev` and materialized into `devkit/` by any `make`.
 - [`.env.example`](.env.example): every instance setting with its default.
