@@ -52,11 +52,12 @@ ci-typecheck: ## pre-push: clippy -D warnings, cognitive complexity 15
 
 # Offline and deterministic: every test that calls live Reddit is #[ignore = "hits live reddit"]
 # (Reddit rate-limits and blocks runner IPs, so they cannot gate a PR). Run those with test-live.
-# tier_guard only queues the tier on the machine's test pool and, under DEVKIT_CLOCK_SHIFT, checks
-# that cargo ran on the shifted clock; it has no time budget or test-count floor (devkit
-# 2026-12-15), so after a cfg/feature change check the passed count did not drop.
+# tier_guard only queues the tier on the machine's test pool: no time budget or test-count floor
+# (devkit 2026-12-15), so after a cfg/feature change check the passed count did not drop. No
+# `--floor cargo`: the clock shift reaches pytest and vitest only, and a cargo floor under a
+# shift exits 2.
 ci-unit: ## cargo test, offline (live-Reddit tests are #[ignore]d), under devkit's tier guard
-	devkit/bin/tier_guard.sh unit --floor cargo -- $(CARGO) test --locked
+	devkit/bin/tier_guard.sh unit -- $(CARGO) test --locked
 
 # Not part of any gate. Serial on purpose: client::CLIENT is one process-wide pooled HTTP client,
 # and every #[tokio::test] owns its own runtime. In parallel, a test's runtime shuts down while
