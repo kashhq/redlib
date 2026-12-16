@@ -3,10 +3,15 @@
 # target (install, the hooks' ci-* steps, check_tree) runs with devkit/ at the pin. SHELL is /bin/sh
 # for this one rule because the repo's SHELL lives under devkit/bin. Not `-include`: that would hide
 # a failed bootstrap. macOS's make 3.81 prints "No such file or directory" once before remaking it.
+# The stanza saves and restores .DEFAULT_GOAL, so bare `make` runs help; on GitHub Actions an
+# unreachable devkit is skipped (DEVKIT=0), but no workflow here runs make.
+devkit_default_goal := $(.DEFAULT_GOAL)
 include devkit/.devkit-materialized.mk
 devkit/.devkit-materialized.mk: SHELL := /bin/sh
-devkit/.devkit-materialized.mk: .devkit-rev .devkit-bootstrap.sh devkit/.devkit-materialized ; @./.devkit-bootstrap.sh && touch $@
+devkit/.devkit-materialized.mk: .devkit-rev .devkit-bootstrap.sh devkit/.devkit-materialized ; @./.devkit-bootstrap.sh --optional-on-actions && touch $@
 devkit/.devkit-materialized: ;
+DEVKIT := $(if $(devkit_skipped),0,1)
+.DEFAULT_GOAL := $(devkit_default_goal)
 
 # The repo's check API: check_tree's plan (scripts/ci/gate_plan.sh), the git hooks and the publisher
 # host (`make publish`) call these targets and nothing else, so a check changes here, once.
@@ -24,11 +29,12 @@ CI_IMAGE ?= redlib:ci
 # its check build is never the one that ships.
 CI_BUILD_VERSION ?= $(shell git rev-parse --short=7 HEAD)
 
-.DEFAULT_GOAL := help
 .PHONY: help ci-quick ci-guards ci-lint ci-typecheck ci-unit test-live ci-image ci-smoke publish install hooks-check devkit-sync devkit-check toolchain-check workflows-check docs-check release-check secrets-check secrets-staged upstream-review
 
+# -h: MAKEFILE_LIST also holds the stanza's include, and grep over two files prefixes each match
+# with its file name, which the awk then printed in place of the target.
 help: ## list targets
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
+	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
 
 # The union recipe: check_tree runs ci-quick; the two git hooks run its parts
 # (scripts/ci/hooks.conf, devkit README "Git hooks"): pre-commit the seconds-long ci-guards,

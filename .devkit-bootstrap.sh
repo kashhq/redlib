@@ -7,7 +7,8 @@
 #
 # Exit, a contract (check_tree.sh and publish.sh read only 1 as the commit's fault, red; the
 # rest as the box's, never a red commit):
-#   0  devkit/ matches the pin (materialized, already current, or --check passed).
+#   0  devkit/ matches the pin (materialized, already current, or --check passed); or, only
+#      under --optional-on-actions on Actions, devkit was skipped (unreachable; below).
 #   1  only the pin itself is wrong, a fact about the pinned commit: a malformed .devkit-rev, a
 #      commit devkit lacks after a fetch that reached it, a commit whose VENDOR_PATHS lists
 #      nothing or whose tree is not the pinned tree (the cache verified first by git fsck).
@@ -17,7 +18,7 @@
 #      600s, a missing tool, an unexpected error. The default: only refuse() exits 1, and the
 #      EXIT trap turns any other failure into 2.
 #
-# Usage: .devkit-bootstrap.sh [--rev <commit> --tree <tree>] [--into <dir>]
+# Usage: .devkit-bootstrap.sh [--rev <commit> --tree <tree>] [--into <dir>] [--optional-on-actions]
 #        .devkit-bootstrap.sh --check [--rev <commit> --tree <tree>] [--into <dir>]
 #        .devkit-bootstrap.sh --git-dir --rev <commit>
 #   default pin: .devkit-rev beside this script; default <dir>: devkit/ beside it.
@@ -27,6 +28,15 @@
 #              which no pin lists, does not).
 #   --git-dir  make sure <commit> is cached, print the cache's git dir, materialize nothing
 #              (_vendor_paths.sh: a pin's base copies and tree, judged in the cache).
+#   --optional-on-actions  only the Makefile stanza passes it (owner decision 2026-12-16, the
+#              stop-vendoring plan's Q1): devkit is private, so GitHub Actions cannot fetch it.
+#              On Actions (GITHUB_ACTIONS=true), when the cache cannot clone or fetch devkit at
+#              all, it prints a ::notice:: annotation, writes a "skipped" stamp (so make neither
+#              fails nor retries in that job) and a <dir>/.devkit-materialized.mk setting
+#              devkit_skipped, and exits 0: the stanza's DEVKIT is 0 and the consumer's devkit
+#              steps skip. Anywhere else, and for every other failure (devkit reached but the
+#              commit's fetch failing, disk, a corrupt cache, a refused pin), it exits as without
+#              the flag: the hooks and the main check never pass it, so they never skip.
 #
 # Runs before anything can provision a toolchain (every make, the hooks, check_tree), so: bash
 # 3.2, git and tar only. Fast path: the stamp <dir>/.devkit-materialized equals the pin: exit 0,
@@ -49,6 +59,16 @@
 # (silent when current). A tree damaged by hand with the stamp left in place is not detected:
 # `rm -rf devkit` heals it. devkit-check requires the lines of makefile-stanza.mk (beside this
 # file) exactly (a retired form warns until its date, devkit-check.sh).
+# The stanza never becomes make's default goal: its first line saves .DEFAULT_GOAL and its last
+# restores it, so bare `make` runs the goal the repo set before the stanza or, when none (the
+# stanza first), the repo's first rule after it, whether or not that is `help`. Without them bare
+# `make` only remade the include (homelab #263). Keep the two lines around every stanza rule.
+# The stanza sets DEVKIT to 0 only when the included .devkit-materialized.mk says the bootstrap
+# skipped (devkit_skipped, written by the Actions skip alone), else 1: off Actions a missing or
+# damaged devkit/ still fails at its first devkit/ command, never reads as "skip". A consumer
+# guards each devkit step with `ifeq ($(DEVKIT),1)` BELOW the stanza (make sets DEVKIT there;
+# devkit-check refuses a read above it), its else printing
+# `$(if $(GITHUB_ACTIONS),::notice::)<target>: skipped, it needs devkit`.
 # macOS's make 3.81 says `devkit/.devkit-materialized.mk: No such file or directory` once in a
 # fresh worktree before remaking it; harmless. Not `-include`: that would hide a failed bootstrap.
 set -uo pipefail
@@ -90,11 +110,13 @@ STAMP=.devkit-materialized
 FILES=.devkit-files
 MODE=materialize REV='' TREE='' INTO=$HERE/devkit
 
-usage() { echo "usage: $0 [--check | --git-dir] [--rev <commit> [--tree <tree>]] [--into <dir>]" >&2; exit 2; }
+OPTIONAL_ON_ACTIONS=''
+usage() { echo "usage: $0 [--check | --git-dir] [--rev <commit> [--tree <tree>]] [--into <dir>] [--optional-on-actions]" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) MODE=check ;;
     --git-dir) MODE=git-dir ;;
+    --optional-on-actions) OPTIONAL_ON_ACTIONS=1 ;;
     --rev|--tree|--into)
       [ $# -ge 2 ] && [ -n "$2" ] || usage
       case "$1" in --rev) REV=$2 ;; --tree) TREE=$2 ;; *) INTO=$2 ;; esac
@@ -193,6 +215,20 @@ cached() { git --git-dir="$CACHE" cat-file -e "$REV^{commit}" 2>/dev/null; }
 # git_net: a fetch never prompts and gives up on a stalled link instead of hanging the caller.
 git_net() { LC_ALL=C GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 "$@"; }
 
+# unreachable <message>: devkit cannot be reached at all (no clone, no heads fetch), the box's
+# exit 2; or, under --optional-on-actions on Actions, the skip (header). A <dir> materialized
+# before (a persistent runner) is skipped too: DEVKIT reads the flag below, never devkit/bin.
+unreachable() {
+  if [ -n "$OPTIONAL_ON_ACTIONS" ] && [ "${GITHUB_ACTIONS:-}" = true ] && [ "$MODE" = materialize ]; then
+    { mkdir -p "$INTO" && echo "skipped $REV" >"$INTO/$STAMP" \
+      && echo "devkit_skipped := $SHA7 (unreachable from GitHub Actions)" >"$INTO/$STAMP.mk"; } \
+      || die "cannot write $INTO/$STAMP"
+    echo "::notice title=devkit skipped::devkit $SHA7 is unreachable from GitHub Actions (private), so make runs without it (DEVKIT=0) and its steps are skipped here; the hooks and the main check run them"
+    exit 0
+  fi
+  die "$1"
+}
+
 # fetch: REV into the cache, or exit (2 when devkit is unreachable, 1 when it lacks REV).
 fetch() {
   mkdir -p "$(dirname "$CACHE")" || die "cannot create $(dirname "$CACHE")"
@@ -202,12 +238,12 @@ fetch() {
     rm -rf "$CACHE.tmp.$$"
     if ! git_net clone -q --bare "$URL" "$CACHE.tmp.$$" 2>/dev/null; then
       rm -rf "$CACHE.tmp.$$"
-      die "$SHA7 is not cached and $URL is unreachable; connect and rerun"
+      unreachable "$SHA7 is not cached and $URL is unreachable; connect and rerun"
     fi
     mv "$CACHE.tmp.$$" "$CACHE" || die "cannot move the new clone to $CACHE"
   else
     git_net --git-dir="$CACHE" fetch -q --prune --no-tags "$URL" '+refs/heads/*:refs/heads/*' 2>/dev/null \
-      || die "$SHA7 is not cached and $URL is unreachable; connect and rerun"
+      || unreachable "$SHA7 is not cached and $URL is unreachable; connect and rerun"
   fi
   # The heads fetch reached devkit; a commit it did not bring (one on no head) is asked for by id.
   # Only devkit saying it has no such commit is the pin's (1). A server that refuses fetch by id
