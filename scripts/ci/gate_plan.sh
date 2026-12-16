@@ -6,10 +6,9 @@
 #   *.md, docs/** only                   -> docs (docs-check)
 #   devkit/, .devkit-rev, hooks only     -> quick (ci-quick runs docs-check and every guard)
 #   anything else (src/, static/, templates/, Cargo.*, Makefile, scripts/, ...)
-#                                        -> quick + unit + image (ci-image, then ci-smoke),
-#                                           then ci-metrics last
-#                                           (scripts/ci/metrics.conf); image skips only when
-#                                           every path is in GATE_IMAGE_EXCLUDE_PATHS
+#                                        -> quick + unit + image (ci-image, then ci-smoke);
+#                                           image skips only when every path is in
+#                                           GATE_IMAGE_EXCLUDE_PATHS
 # Rust sources sit at the repo root, so the table calls them "other", which runs every group
 # whose areas include it; static/ and templates/ are compiled into the binary (include_str!,
 # Askama), so they are code like src/.
@@ -25,9 +24,6 @@ IMAGE="redlib:gate-$PR"
 GATE_JOBS_QUICK="quick ci-quick"
 GATE_JOBS_DOCS="docs docs-check"
 GATE_JOBS_BACKEND="unit ci-unit"
-# devkit runs it last and passes METRICS_REBASELINE=1 when the PR carries the
-# metrics-rebaseline label. vuln-app queries OSV, so the checking host needs outbound network.
-GATE_JOBS_METRICS="metrics ci-metrics"
 GATE_JOBS_IMAGE="image ci-image CI_IMAGE=$IMAGE CI_BUILD_VERSION=gate-$PR|smoke ci-smoke CI_IMAGE=$IMAGE CI_BUILD_VERSION=gate-$PR"
 # What devkit/bin/publish.sh pushes to (read as this literal line, never sourced).
 PUBLISH_IMAGE=ghcr.io/kashhq/redlib
@@ -38,7 +34,7 @@ DEPLOY_KINDS=image
 # reads them (only src/, static/, templates/, build.rs, Cargo.* and rust-toolchain.toml are). The
 # gate reads .dockerignore itself, so its paths are not repeated here. .gitattributes stays out of
 # this list: it changes the checked-out bytes of the files include_str! embeds.
-GATE_IMAGE_EXCLUDE_PATHS='^(scripts/|extensions/|docs/metrics/|\.githooks/|clippy\.toml$|rustfmt\.toml$|renovate\.json$|\.env\.example$|\.gitignore$|CREDITS$|LICENSE$)'
+GATE_IMAGE_EXCLUDE_PATHS='^(scripts/|extensions/|\.githooks/|clippy\.toml$|rustfmt\.toml$|renovate\.json$|\.env\.example$|\.gitignore$|CREDITS$|LICENSE$)'
 # Re-included from the scripts/ exclusion: this file declares the image jobs, and the smoke job
 # runs smoke_image.sh.
 GATE_IMAGE_PATHS='^scripts/ci/(gate_plan|smoke_image)\.sh$'

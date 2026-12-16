@@ -1,3 +1,8 @@
+# devkit, materialized from .devkit-rev by .devkit-bootstrap.sh (never tracked), and the
+# bootstrap's lock and swap temporaries a killed run leaves beside it
+/devkit/
+/devkit.*
+
 /target
 .env
 redlib.toml
@@ -6,7 +11,7 @@ redlib.toml
 .idea/
 
 
-# devkit tier guard metrics (devkit/bin/tier_guard.sh)
+# check_tree's job logs (build/check/)
 /build
 
 # web-ext signing output (signed .xpi lands here)

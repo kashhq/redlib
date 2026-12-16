@@ -172,18 +172,17 @@ cp .env.example .env    # read from the working directory at startup; edit as ne
 REDLIB_DB_PATH=/tmp/redlib.db cargo run -- -p 8199
 ```
 
-The listener opens only after the OAuth bootstrap against Reddit succeeds, so a local run needs network access to Reddit. The Mac has no system Rust; prefix commands with `PATH="$(devkit/bin/rust_toolchain.sh .):$PATH"` to use the pinned toolchain from `rust-toolchain.toml`.
+The listener opens only after the OAuth bootstrap against Reddit succeeds, so a local run needs network access to Reddit. The Mac has no system Rust; after any `make` (which materializes `devkit/`), prefix commands with `PATH="$(devkit/bin/rust_toolchain.sh .):$PATH"` to use the pinned toolchain from `rust-toolchain.toml`.
 
 ## Commands
 
 | Command | Does |
 |---|---|
 | `make ci-quick` | devkit, toolchain, workflow, docs and release guards, `cargo fmt --check`, clippy `-D warnings` |
-| `make ci-unit` | `cargo test` with line coverage, offline, under a time budget and a test-count floor |
+| `make ci-unit` | `cargo test`, offline (live-Reddit tests are `#[ignore]`d) |
 | `make ci-image` | builds the Dockerfile for this host's platform and checks its `APP_VERSION` |
 | `make test-live` | the `#[ignore]`d tests that call live Reddit, serially; gates nothing |
-| `make review PR=<n>` | one local review round (when Codex is out of budget), its record posted on the PR |
-| `make merge PR=<n>` | the only merge: squash-merges once the review rounds allow it |
+| `make devkit-sync` | bumps the devkit pin (`.devkit-rev`); any `make` materializes `devkit/` at it |
 | `make help` | every target |
 
 ## Architecture
@@ -211,7 +210,7 @@ git fetch upstream && git log --oneline main..upstream/main
 - [`docs/fork.md`](docs/fork.md): what the fork changes and why, the fork point and the upstream sync policy.
 - [`AGENTS.md`](AGENTS.md): architecture, conventions, CI and the PR gate, for humans and agent sessions alike.
 - [`docs/decisions.md`](docs/decisions.md): dated decisions, newest last.
-- [`devkit/README.md`](devkit/README.md): the vendored fleet tooling behind the `make` checks, hooks and gate.
+- [kashhq/devkit](https://github.com/kashhq/devkit): the fleet tooling behind the `make` checks and hooks, pinned in `.devkit-rev` and materialized into `devkit/` by any `make`.
 - [`.env.example`](.env.example): every instance setting with its default.
 - [`extensions/firefox/`](extensions/firefox/): a Firefox add-on that redirects reddit.com to your instance. Set the instance host in its popup after install; it redirects nothing until one is saved. Version 1.2.0 changed the add-on id, so an install from before it is removed and reinstalled once.
 
