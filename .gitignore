@@ -11,7 +11,7 @@ redlib.toml
 .idea/
 
 
-# devkit tier guard metrics (devkit/bin/tier_guard.sh)
+# check_tree's job logs (build/check/)
 /build
 
 # web-ext signing output (signed .xpi lands here)
