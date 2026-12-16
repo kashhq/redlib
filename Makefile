@@ -1,3 +1,13 @@
+# devkit/ is not tracked: .devkit-bootstrap.sh materializes the commit .devkit-rev pins (devkit
+# docs/plans/2026-11-13-stop-vendoring.md). GNU make remakes this include, then restarts, so every
+# target (install, the hooks' ci-* steps, check_tree) runs with devkit/ at the pin. SHELL is /bin/sh
+# for this one rule because the repo's SHELL lives under devkit/bin. Not `-include`: that would hide
+# a failed bootstrap. macOS's make 3.81 prints "No such file or directory" once before remaking it.
+include devkit/.devkit-materialized.mk
+devkit/.devkit-materialized.mk: SHELL := /bin/sh
+devkit/.devkit-materialized.mk: .devkit-rev .devkit-bootstrap.sh devkit/.devkit-materialized ; @./.devkit-bootstrap.sh && touch $@
+devkit/.devkit-materialized: ;
+
 # The repo's check API: check_tree's plan (scripts/ci/gate_plan.sh), the git hooks and the publisher
 # host (`make publish`) call these targets and nothing else, so a check changes here, once.
 #
