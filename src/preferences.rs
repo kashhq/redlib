@@ -1,18 +1,16 @@
 //! User preferences: read from cookies (falling back to `REDLIB_DEFAULT_*`), including the
-//! numbered `subscriptions`/`filters` chains, and their urlencoded and bincode encodings.
+//! numbered `subscriptions`/`filters` chains, and their urlencoded form (the restore link).
 
 use crate::config::get_setting;
 use crate::server::RequestExt;
 use hyper::{Body, Request};
-use libflate::deflate::{Decoder, Encoder};
 use rust_embed::RustEmbed;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Serialize, Serializer};
 use std::collections::HashSet;
-use std::io::{Read, Write};
 
-#[derive(Default, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[derive(Default, Serialize)]
 pub struct Preferences {
-	#[serde(skip_serializing, skip_deserializing)]
+	#[serde(skip)]
 	pub available_themes: Vec<String>,
 	pub theme: String,
 	pub front_page: String,
@@ -30,9 +28,9 @@ pub struct Preferences {
 	pub disable_visit_reddit_confirmation: String,
 	pub comment_sort: String,
 	pub post_sort: String,
-	#[serde(serialize_with = "serialize_vec_with_plus", deserialize_with = "deserialize_vec_with_plus")]
+	#[serde(serialize_with = "serialize_vec_with_plus")]
 	pub subscriptions: Vec<String>,
-	#[serde(serialize_with = "serialize_vec_with_plus", deserialize_with = "deserialize_vec_with_plus")]
+	#[serde(serialize_with = "serialize_vec_with_plus")]
 	pub filters: Vec<String>,
 	pub hide_awards: String,
 	pub hide_score: String,
@@ -44,17 +42,6 @@ where
 	S: Serializer,
 {
 	serializer.serialize_str(&vec.join("+"))
-}
-
-fn deserialize_vec_with_plus<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
-where
-	D: Deserializer<'de>,
-{
-	let string = String::deserialize(deserializer)?;
-	if string.is_empty() {
-		return Ok(Vec::new());
-	}
-	Ok(string.split('+').map(|s| s.to_string()).collect())
 }
 
 #[derive(RustEmbed)]
@@ -102,25 +89,6 @@ impl Preferences {
 	pub fn to_urlencoded(&self) -> Result<String, String> {
 		serde_urlencoded::to_string(self).map_err(|e| e.to_string())
 	}
-
-	/// The settings page's export: bincode, deflated, in base2048. `settings::encoded_restore` reads it.
-	pub fn to_bincode_str(&self) -> Result<String, String> {
-		let bytes = bincode::serialize(self).map_err(|e| e.to_string())?;
-		Ok(base2048::encode(&deflate_compress(bytes)?))
-	}
-}
-
-pub fn deflate_compress(i: Vec<u8>) -> Result<Vec<u8>, String> {
-	let mut e = Encoder::new(Vec::new());
-	e.write_all(&i).map_err(|e| e.to_string())?;
-	e.finish().into_result().map_err(|e| e.to_string())
-}
-
-pub fn deflate_decompress(i: Vec<u8>) -> Result<Vec<u8>, String> {
-	let mut decoder = Decoder::new(&i[..]);
-	let mut out = Vec::new();
-	decoder.read_to_end(&mut out).map_err(|e| format!("Failed to read from gzip decoder: {e}"))?;
-	Ok(out)
 }
 
 /// Gets a `HashSet` of filters from the cookie in the given `Request`.
@@ -205,54 +173,5 @@ mod tests {
 		let urlencoded = serde_urlencoded::to_string(prefs).expect("Failed to serialize Prefs");
 
 		assert_eq!(urlencoded, "theme=laserwave&front_page=default&layout=compact&wide=on&blur_spoiler=on&show_nsfw=off&blur_nsfw=on&hide_hls_notification=off&video_quality=best&hide_sidebar_and_summary=off&use_hls=on&autoplay_videos=on&fixed_navbar=on&disable_visit_reddit_confirmation=on&comment_sort=confidence&post_sort=top&subscriptions=memes%2Bmildlyinteresting&filters=&hide_awards=off&hide_score=off&remove_default_feeds=off");
-	}
-
-	#[test]
-	fn test_default_prefs_serialization_loop_json() {
-		let prefs = Preferences::default();
-		let serialized = serde_json::to_string(&prefs).unwrap();
-		let deserialized: Preferences = serde_json::from_str(&serialized).unwrap();
-		assert_eq!(prefs, deserialized);
-	}
-
-	#[test]
-	fn test_default_prefs_serialization_loop_bincode() {
-		let prefs = Preferences::default();
-		test_round_trip(&prefs, false);
-		test_round_trip(&prefs, true);
-	}
-
-	static KNOWN_GOOD_CONFIGS: &[&str] = &[
-		"ఴӅβØØҞÉဏႢձĬ༧ȒʯऌԔӵ୮༏",
-		"ਧՊΥÀÃǎƱГ۸ඣമĖฤ႙ʟาúໜϾௐɥঀĜໃહཞઠѫҲɂఙ࿔ǲઉƲӟӻĻฅΜδ໖ԜǗဖငƦơ৶Ą௩ԹʛใЛʃශаΏ",
-		"ਧԩΥÀÃÎŠ౭൩ඔႠϼҭöҪƸռઇԾॐნɔາǒՍҰच௨ಖມŃЉŐདƦ๙ϩএఠȝഽйʮჯඒϰळՋ௮ສ৵ऎΦѧਹಧଟƙŃ३î༦ŌပղयƟแҜ།",
-	];
-
-	#[test]
-	fn test_known_good_configs_deserialization() {
-		for config in KNOWN_GOOD_CONFIGS {
-			let bytes = base2048::decode(config).unwrap();
-			let decompressed = deflate_decompress(bytes).unwrap();
-			assert!(bincode::deserialize::<Preferences>(&decompressed).is_ok());
-		}
-	}
-
-	#[test]
-	fn test_known_good_configs_full_round_trip() {
-		for config in KNOWN_GOOD_CONFIGS {
-			let bytes = base2048::decode(config).unwrap();
-			let decompressed = deflate_decompress(bytes).unwrap();
-			let prefs: Preferences = bincode::deserialize(&decompressed).unwrap();
-			test_round_trip(&prefs, false);
-			test_round_trip(&prefs, true);
-		}
-	}
-
-	fn test_round_trip(input: &Preferences, compression: bool) {
-		let serialized = bincode::serialize(input).unwrap();
-		let compressed = if compression { deflate_compress(serialized).unwrap() } else { serialized };
-		let decompressed = if compression { deflate_decompress(compressed).unwrap() } else { compressed };
-		let deserialized: Preferences = bincode::deserialize(&decompressed).unwrap();
-		assert_eq!(*input, deserialized);
 	}
 }

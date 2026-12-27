@@ -50,7 +50,6 @@ pub async fn instance_info(req: Request<Body>) -> Result<Response<Body>, String>
 	// simply become the last option, an HTML page.
 	let extension = req.param("extension").unwrap_or_default();
 	let response = match extension.as_str() {
-		"yaml" | "yml" => info_yaml(),
 		"txt" => info_txt(),
 		"json" => info_json(),
 		"html" | "" => info_html(&req),
@@ -76,20 +75,6 @@ fn info_json() -> Result<Response<Body>, Error> {
 			.status(500)
 			.header("content-type", "text/plain")
 			.body(Body::from("Error serializing JSON"))
-	}
-}
-
-fn info_yaml() -> Result<Response<Body>, Error> {
-	if let Ok(body) = serde_yaml::to_string(&*INSTANCE_INFO) {
-		// We can use `application/yaml` as media type, though there is no guarantee
-		// that browsers will honor it. But we'll do it anyway. See:
-		// https://github.com/ietf-wg-httpapi/mediatypes/blob/main/draft-ietf-httpapi-yaml-mediatypes.md#media-type-applicationyaml-application-yaml
-		Response::builder().status(200).header("content-type", "application/yaml").body(body.into())
-	} else {
-		Response::builder()
-			.status(500)
-			.header("content-type", "text/plain")
-			.body(Body::from("Error serializing YAML."))
 	}
 }
 
@@ -158,8 +143,6 @@ impl InstanceInfo {
 				["Compile mode", &self.compile_mode],
 				["SFW only", &convert(&self.config.sfw_only)],
 				["Pushshift frontend", &convert(&self.config.pushshift)],
-				["RSS enabled", &convert(&self.config.enable_rss)],
-				["Full URL", &convert(&self.config.full_url)],
 				["Remove default feeds", &convert(&self.config.default_remove_default_feeds)],
 				//TODO: fallback to crate::config::DEFAULT_PUSHSHIFT_FRONTEND
 			])
@@ -205,8 +188,6 @@ impl InstanceInfo {
                 Compile mode: {}\n
 				SFW only: {:?}\n
 				Pushshift frontend: {:?}\n
-				RSS enabled: {:?}\n
-				Full URL: {:?}\n
 				Remove default feeds: {:?}\n
                 Config:\n
                     Banner: {:?}\n
@@ -235,8 +216,6 @@ impl InstanceInfo {
 					self.compile_mode,
 					self.config.sfw_only,
 					self.config.pushshift,
-					self.config.enable_rss,
-					self.config.full_url,
 					self.config.default_remove_default_feeds,
 					self.config.banner,
 					self.config.default_hide_awards,

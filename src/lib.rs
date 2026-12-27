@@ -34,7 +34,6 @@ pub mod settings;
 pub mod sources;
 pub mod startup_check;
 pub mod subreddit;
-pub mod subreddit_rss;
 pub mod swr_cache;
 pub mod thread;
 pub mod transport;

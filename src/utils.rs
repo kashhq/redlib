@@ -1,6 +1,6 @@
 #![allow(clippy::cmp_owned)]
 
-use crate::config::{self, get_setting};
+use crate::config::get_setting;
 use crate::preferences::{setting, Preferences};
 use crate::{server::RequestExt, sources::json};
 use askama::Template;
@@ -97,7 +97,7 @@ pub fn param(path: &str, value: &str) -> Option<String> {
 /// name is shown verbatim (matched case-insensitively in the /f/:name route).
 /// Deliberately instance config rather than a user pref: feeds reference sub names
 /// directly, so they work identically on every browser regardless of subscription
-/// cookies, and stay out of the Preferences restore/bincode surface.
+/// cookies, and stay out of the Preferences restore surface.
 /// Used by: subreddit::feed, sub_list macro (utils.html), aside panel (subreddit.html).
 pub static FEEDS: LazyLock<Vec<(String, String)>> = LazyLock::new(|| parse_feeds(&get_setting("REDLIB_DEFAULT_FEEDS").unwrap_or_default()));
 
@@ -256,13 +256,6 @@ pub fn sfw_only() -> bool {
 	get_setting("REDLIB_SFW_ONLY").as_deref() == Some("on")
 }
 
-/// Returns true if the config/env variable REDLIB_ENABLE_RSS is set to "on".
-/// If this variable is set as such, the instance will enable RSS feeds.
-/// Otherwise, the instance will not provide RSS feeds.
-pub fn enable_rss() -> bool {
-	get_setting("REDLIB_ENABLE_RSS").as_deref() == Some("on")
-}
-
 /// Returns true if the config/env variable `REDLIB_ROBOTS_DISABLE_INDEXING` carries the
 /// value `on`.
 ///
@@ -316,11 +309,6 @@ pub fn url_path_basename(path: &str) -> String {
 		}
 		Err(_) => path.to_string(),
 	}
-}
-
-/// Returns an absolute URL given a relative URL, as needed by RSS feeds
-pub fn to_absolute_url(relative_path: &str) -> String {
-	format!("{}{}", config::get_setting("REDLIB_FULL_URL").unwrap_or_default(), relative_path)
 }
 
 #[cfg(test)]

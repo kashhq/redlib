@@ -15,7 +15,7 @@ use redlib::server::{self, RequestExt};
 use redlib::startup_check::rate_limit_check;
 use redlib::upstream_log::{self, Cause};
 use redlib::utils::{disable_indexing, error, redirect};
-use redlib::{config, db, duplicates, headers, instance_info, post, search, settings, subreddit, subreddit_rss, user};
+use redlib::{config, db, duplicates, headers, instance_info, post, search, settings, subreddit, user};
 
 /// Two weeks in the browser; pages ask for `?v=<version>`, so a deploy is a new URL.
 const CACHE_ASSET: &str = "public, max-age=1209600, s-maxage=86400";
@@ -198,7 +198,6 @@ async fn main() {
 	serve!("/playHLSVideo.js", "playHLSVideo.js", "text/javascript", true);
 	serve!("/hls.min.js", "hls.min.js", "text/javascript", true);
 	serve!("/highlighted.js", "highlighted.js", "text/javascript", true);
-	serve!("/copy.js", "copy.js", "text/javascript", true);
 	serve!("/prefetch.js", "prefetch.js", "text/javascript", true);
 	serve!("/comment-collapse.js", "comment-collapse.js", "text/javascript", true);
 
@@ -229,7 +228,6 @@ async fn main() {
 	app.at("/u/:name/comments/:id/:title/:comment_id").get(|r| post::item(r).boxed());
 
 	app.at("/user/[deleted]").get(|req| error(req, "User has deleted their account").boxed());
-	app.at("/user/:name.rss").get(|r| user::rss(r).boxed());
 	app.at("/user/:name").get(|r| user::profile(r).boxed());
 	app.at("/user/:name/:listing").get(|r| user::profile(r).boxed());
 	app.at("/user/:name/comments/:id").get(|r| post::item(r).boxed());
@@ -244,11 +242,7 @@ async fn main() {
 	// Configure settings
 	app.at("/settings").get(|r| settings::get(r).boxed()).post(|r| settings::set(r).boxed());
 	app.at("/settings/restore").get(|r| settings::restore(r).boxed());
-	app.at("/settings/encoded-restore").post(|r| settings::encoded_restore(r).boxed());
 	app.at("/settings/update").get(|r| settings::update(r).boxed());
-
-	// RSS Subscriptions
-	app.at("/r/:sub.rss").get(|r| subreddit_rss::rss(r).boxed());
 
 	// Named feeds (instance-defined multireddits, REDLIB_DEFAULT_FEEDS)
 	app.at("/f/:name").get(|r| subreddit::feed(r).boxed());

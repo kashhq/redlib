@@ -109,6 +109,10 @@ On 2026-11-19 Reddit IP-blocked the instance at about 150 API calls a day. redli
 - **Source and credit:** the wire format (ClientHellos captured from the real app 2026.44.0, header orders from its decompiled interceptors and Chromium 143's `//net`) is ported from Averyy/wafer (Apache-2.0), https://github.com/Averyy/wafer/blob/main/docs/ref-reddit.md and `wafer/_reddit_app.py`.
 - **Maintenance:** refresh `RELEASES` as the app updates (Play or APKMirror listings, each release's minimum Android; an install that never updates is unusual, and Reddit can retire builds), and move `transport::build_cronet`'s Chrome major with the app's `libcronet.<version>.so`, not with the newest Chrome. `scripts/update_oauth_resources.sh` and `src/oauth_resources.rs` were removed: the script could not produce a build's minimum Android, and its iOS lists were unused.
 
+## Removed features (v0.46.4)
+
+RSS feeds (`/r/<sub>.rss`, `/user/<name>.rss`, `ENABLE_RSS`, `FULL_URL`), `/info.yaml`, the encoded settings export and import (the restore link stays) and the `LIBREDDIT_*` names of settings with `libreddit.toml`. Upstream commits to these are skipped, not ported. Why: `docs/decisions.md` 2026-12-26.
+
 ## Operational notes
 
 Deploy chain: `gh pr merge <n> --squash --delete-branch` after one review round → at its next check window (at most 3 h) the publisher host's `devkit-publish@redlib.timer` runs `make publish` (`devkit/bin/publish.sh`: every plan job green at `main` through `devkit/bin/check_tree.sh`, an image input changed, `make ci-image ci-smoke` at `main`; `cargo build --locked`, so keep `Cargo.lock` synced with every version bump), pushes `sha-<7>` + `latest`, then the git tag `ship-<YYYY-MM-DD>-<sha7>` → NAS pull via the deployment's `deploy.sh update` timer, or by hand → verify the instance's `/settings` footer shows that 7-char sha (since v0.42.2 the footer prints the image's `APP_VERSION`, not the crate semver; `/info` shows both). Instance defaults (theme, subscriptions, feeds) are env vars in the NAS compose file, which lives with the deployment.
