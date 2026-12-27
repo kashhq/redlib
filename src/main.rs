@@ -200,6 +200,7 @@ async fn main() {
 	serve!("/highlighted.js", "highlighted.js", "text/javascript", true);
 	serve!("/prefetch.js", "prefetch.js", "text/javascript", true);
 	serve!("/comment-collapse.js", "comment-collapse.js", "text/javascript", true);
+	serve!("/save.js", "save.js", "text/javascript", true);
 
 	// Proxy media through Redlib
 	app.at("/vid/:id/dash/:size").get(|r| proxy(r, "https://v.redd.it/{id}/DASH_{size}").boxed());

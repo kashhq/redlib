@@ -2094,8 +2094,12 @@ summary.comment_data {
 }
 
 .oldreddit .comment_footer .save_inline_comment {
-    color: inherit;
     margin-left: 14px;
+}
+
+/* The base rules color every form; pass the quiet color on to the button instead */
+.oldreddit .comment_footer .save_form {
+    color: inherit;
 }
 
 .oldreddit .comment_footer a:hover,

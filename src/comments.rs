@@ -21,6 +21,8 @@ pub struct CommentContext<'a> {
 	pub prefs: &'a Preferences,
 	/// The reader's previous visit (`db::new_since`): later comments are marked new.
 	pub new_since: Option<i64>,
+	/// Ids of every saved item (`db::saved_ids`), read once per page.
+	pub saved: &'a HashSet<String>,
 }
 
 /// How many of `comments` and their replies are marked new.
@@ -129,6 +131,7 @@ fn build_comment(comment: &Value, replies: Vec<Comment>, ctx: &CommentContext) -
 	let more_href = more_href(&kind, &id, parent_info[1], ctx);
 
 	Comment {
+		is_saved: ctx.saved.contains(&id),
 		id,
 		kind,
 		parent_id: parent_info[1].to_string(),
@@ -194,6 +197,7 @@ mod tests {
 				sort: "new",
 				prefs: &prefs,
 				new_since,
+				saved: &HashSet::new(),
 			};
 			let comments = parse_comments(&listing, &ctx);
 			(count_new(&comments), comments[0].replies[0].is_new)
@@ -225,6 +229,7 @@ mod tests {
 				sort: "new",
 				prefs: &prefs,
 				new_since: None,
+				saved: &HashSet::new(),
 			};
 			let html = parse_comments(&listing, &ctx)[0].render().unwrap();
 			(html.matches("comment_score_inline").count(), html.matches("class=\"award\"").count())
@@ -232,6 +237,25 @@ mod tests {
 		assert_eq!(shown("on"), (0, 0));
 		assert_eq!(shown("off"), (2, 2));
 		assert_eq!(shown(""), (2, 2), "shown by default");
+	}
+
+	#[test]
+	fn a_saved_comment_offers_unsave() {
+		let comment = |id: &str| json!({"kind": "t1", "data": {"id": id, "author": "x", "parent_id": "t3_p"}});
+		let listing = json!({"data": {"children": [comment("kept"), comment("other")]}});
+		let ctx = CommentContext {
+			post_link: "/r/rust/comments/p/t/",
+			post_author: "op",
+			highlighted_comment: "",
+			filters: &HashSet::new(),
+			sort: "new",
+			prefs: &Preferences::default(),
+			new_since: None,
+			saved: &HashSet::from(["kept".to_string()]),
+		};
+		let html: Vec<String> = parse_comments(&listing, &ctx).iter().map(|comment| comment.render().unwrap()).collect();
+		assert!(html[0].contains(r#"action="/unsave""#) && !html[0].contains(r#"action="/save""#));
+		assert!(html[1].contains(r#"action="/save""#) && !html[1].contains(r#"action="/unsave""#));
 	}
 
 	#[test]
@@ -246,6 +270,7 @@ mod tests {
 			sort: "new",
 			prefs: &prefs,
 			new_since: None,
+			saved: &HashSet::new(),
 		};
 		let listing = json!({"data": {"children": [{"kind": "t1", "data": {
 			"id": "a", "author": "x", "body": "hi", "body_html": "<p>hi</p>", "parent_id": "t3_p",

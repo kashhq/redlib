@@ -70,6 +70,18 @@
 {% endif %}
 {%- endmacro %}
 
+{# One form for both states, so save.js can switch it either way; /unsave reads only the id #}
+{% macro save_form(id, title, subreddit, url, redirect, is_saved) -%}
+<form class="save_form" method="POST" action="{% if is_saved %}/unsave{% else %}/save{% endif %}">
+	<input type="hidden" name="post_id" value="{{ id }}">
+	<input type="hidden" name="title" value="{{ title }}">
+	<input type="hidden" name="subreddit" value="{{ subreddit }}">
+	<input type="hidden" name="url" value="{{ url }}">
+	<input type="hidden" name="redirect" value="{{ redirect }}">
+	<button type="submit">{% if is_saved %}unsave{% else %}save{% endif %}</button>
+</form>
+{%- endmacro %}
+
 {% macro post(post) -%}
 {% set post_should_be_blurred = post.flags.spoiler && prefs.blur_spoiler=="on" -%}
 <!-- POST CONTENT -->
@@ -176,22 +188,7 @@
 	<div class="post_footer">
 		<ul id="post_links">
 			<li class="save_inline">
-				{% if post.is_saved %}
-				<form method="POST" action="/unsave">
-					<input type="hidden" name="post_id" value="{{ post.id }}">
-					<input type="hidden" name="redirect" value="{{ post.permalink }}">
-					<button type="submit">unsave</button>
-				</form>
-				{% else %}
-				<form method="POST" action="/save">
-					<input type="hidden" name="post_id" value="{{ post.id }}">
-					<input type="hidden" name="title" value="{{ post.title }}">
-					<input type="hidden" name="subreddit" value="{{ post.community }}">
-					<input type="hidden" name="url" value="{{ post.permalink }}">
-					<input type="hidden" name="redirect" value="{{ post.permalink }}">
-					<button type="submit">save</button>
-				</form>
-				{% endif %}
+				{% call save_form(post.id, post.title, post.community, post.permalink, post.permalink, post.is_saved) %}
 			</li>
 			<li>
 				<a href="{{ post.permalink }}">

@@ -63,7 +63,8 @@ pub async fn item(req: Request<Body>) -> Result<Response<Body>, String> {
 		Err(msg) => return error(req, &msg).await,
 	};
 
-	let post = parse_post(&response[0]["data"]["children"][0]);
+	let mut post = parse_post(&response[0]["data"]["children"][0]);
+	post.is_saved = crate::db::is_saved(&post.id);
 
 	let req_url = req.uri().to_string();
 	// Return landing page if this post if this Reddit deems this post

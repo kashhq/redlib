@@ -198,6 +198,7 @@ pub struct Comment {
 	pub is_filtered: bool,
 	/// Posted since the reader's previous visit (`CommentContext::new_since`).
 	pub is_new: bool,
+	pub is_saved: bool,
 	pub more_count: i64,
 	/// Where a "more" placeholder links (`comments::build_comment`): its GraphQL cursor when it
 	/// has one, else the parent comment's page.

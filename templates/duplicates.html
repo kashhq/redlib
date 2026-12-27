@@ -10,6 +10,7 @@
 {% block root %}/r/{{ post.community }}{% endblock %}{% block location %}r/{{ post.community }}{% endblock %}
 {% block head %}
 	{% call super() %}
+	<script src="/save.js?v={{ env!("CARGO_PKG_VERSION") }}" defer></script>
 {% endblock %}
 
 {% block subscriptions %}
