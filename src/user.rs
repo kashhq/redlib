@@ -5,6 +5,7 @@ use crate::rewrite::format_url;
 use crate::server::RequestExt;
 use crate::sources::json;
 use crate::utils::{error, nsfw_landing, param, template};
+use crate::visits::mark_viewed;
 use crate::{config, utils};
 use askama::Template;
 use chrono::DateTime;
@@ -92,6 +93,7 @@ pub async fn profile(req: Request<Body>) -> Result<Response<Body>, String> {
 		})),
 		Some(Ok((mut posts, after))) => {
 			let (_, all_posts_filtered) = filter_posts(&mut posts, &filters);
+			mark_viewed(&mut posts);
 			let no_posts = posts.is_empty();
 			let all_posts_hidden_nsfw = !no_posts && (posts.iter().all(|p| p.flags.nsfw) && setting(&req, "show_nsfw") != "on");
 			Ok(template(&UserTemplate {

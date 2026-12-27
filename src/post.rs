@@ -1,13 +1,14 @@
 // askama's generated code for post.html compares against owned strings.
 #![allow(clippy::cmp_owned)]
 use crate::client::canonical_path;
-use crate::comments::{parse_comments, query_comments, CommentContext};
+use crate::comments::{count_new, parse_comments, query_comments, CommentContext};
 use crate::db;
 use crate::model::{parse_post, Comment, Post, Subreddit};
 use crate::preferences::{get_filters, setting, Preferences};
 use crate::server::RequestExt;
 use crate::subreddit::{can_access_quarantine, quarantine};
 use crate::thread::{self, ThreadQuery};
+use crate::upstream_log::Cause;
 use crate::utils::{error, nsfw_landing, param, redirect, template};
 use askama::Template;
 use cached::{Cached, TimedSizedCache};
@@ -21,6 +22,8 @@ use std::sync::{LazyLock, Mutex};
 #[template(path = "post.html")]
 struct PostTemplate {
 	comments: Vec<Comment>,
+	/// How many of them are new since the reader's previous visit.
+	new_comments: usize,
 	post: Post,
 	sort: String,
 	prefs: Preferences,
@@ -53,8 +56,28 @@ static COMMENT_SEARCH_CAPTURE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\
 // comments costs ~250ms of NAS CPU per request — and the hover-prefetch
 // flow renders every page twice (prefetch, then the real click). Keyed on
 // URI + cookies because prefs shape the HTML. 20 entries × ~400KB ≈ 8MB.
-static RENDERED_POST_CACHE: LazyLock<Mutex<TimedSizedCache<String, String>>> =
+static RENDERED_POST_CACHE: LazyLock<Mutex<TimedSizedCache<String, Rendered>>> =
 	LazyLock::new(|| Mutex::new(TimedSizedCache::with_size_and_lifespan(20, std::time::Duration::from_secs(30))));
+
+#[derive(Clone)]
+struct Rendered {
+	html: String,
+	/// The post id and comment count to record when a reader opens this page. None for a page that
+	/// shows part of a thread (one comment's branch, a "more" page, a comment search, no comments):
+	/// counting it as a visit would unmark new comments it never showed.
+	visit: Option<(String, i64)>,
+}
+
+impl Rendered {
+	/// Serve the page, recording the visit when a reader asked for it. The prefetcher's request does
+	/// not count; the click it anticipates does, and is usually answered from the cache.
+	fn serve(self, req: &Request<Body>) -> Response<Body> {
+		if let Some((post_id, comments)) = self.visit.filter(|_| Cause::of(req.headers()) == Cause::Page) {
+			db::record_visit(post_id, comments);
+		}
+		html_response(self.html)
+	}
+}
 
 /// Saving redirects back to the post, whose cached page still shows the old save button.
 fn forget_rendered_posts() {
@@ -126,13 +149,15 @@ fn canonical_target(path: &str, comment_id: Option<&str>, query: Option<&str>) -
 pub async fn item(req: Request<Body>) -> Result<Response<Body>, String> {
 	// Serve a recently rendered copy if one exists (see RENDERED_POST_CACHE)
 	let cache_key = format!("{}|{}", req.uri(), req.headers().get("cookie").and_then(|c| c.to_str().ok()).unwrap_or_default());
-	if let Some(html) = RENDERED_POST_CACHE.lock().unwrap().cache_get(&cache_key).cloned() {
-		return Ok(html_response(html));
+	let cached = RENDERED_POST_CACHE.lock().unwrap().cache_get(&cache_key).cloned();
+	if let Some(page) = cached {
+		return Ok(page.serve(&req));
 	}
 	let sub = req.param("sub").unwrap_or_default();
 	let quarantined = can_access_quarantine(&req, &sub);
 	let url = req.uri().to_string();
 	let query = thread_query(&req, quarantined);
+	let is_whole_thread = query.comment_id.is_none() && query.cursor.is_none();
 
 	let single_thread = req.param("comment_id").is_some();
 	let highlighted_comment = &req.param("comment_id").unwrap_or_default();
@@ -175,6 +200,7 @@ pub async fn item(req: Request<Body>) -> Result<Response<Body>, String> {
 		filters: &filters,
 		sort: &thread.sort,
 		req: &req,
+		new_since: db::new_since(&post.id),
 	};
 	let comments = match (&thread.comments, query.as_str()) {
 		(None, _) => Vec::new(),
@@ -190,7 +216,8 @@ pub async fn item(req: Request<Body>) -> Result<Response<Body>, String> {
 
 	let sub_data = sidebar.unwrap_or_default();
 
-	db::record_visit(post.id.clone(), post.title.clone(), post.community.clone(), post.permalink.clone());
+	let shows_thread = is_whole_thread && query.is_empty() && thread.comments.is_some();
+	let visit = shows_thread.then(|| (post.id.clone(), post.num_comments));
 	post.is_saved = db::is_saved(&post.id);
 
 	// The comment the reader followed stays in the link, for the comments-unavailable notice.
@@ -201,6 +228,7 @@ pub async fn item(req: Request<Body>) -> Result<Response<Body>, String> {
 
 	// Use the Post and Comment structs to generate a website to show users
 	let html = PostTemplate {
+		new_comments: count_new(&comments),
 		comments,
 		post,
 		url_without_query: url.clone().trim_end_matches(&format!("?q={query}&type=comment")).to_string(),
@@ -216,8 +244,9 @@ pub async fn item(req: Request<Body>) -> Result<Response<Body>, String> {
 	}
 	.render()
 	.unwrap_or_default();
-	RENDERED_POST_CACHE.lock().unwrap().cache_set(cache_key, html.clone());
-	Ok(html_response(html))
+	let page = Rendered { html, visit };
+	RENDERED_POST_CACHE.lock().unwrap().cache_set(cache_key, page.clone());
+	Ok(page.serve(&req))
 }
 
 /// What `thread::fetch` needs from a post route: ids, then `sort` from the query or else the
@@ -294,7 +323,15 @@ mod tests {
 	fn saving_and_unsaving_drop_the_rendered_page_with_the_old_button() {
 		tokio::runtime::Runtime::new().unwrap().block_on(async {
 			let post = |uri: &str| Request::post(uri).body(Body::from("post_id=abc&redirect=/r/rust/comments/abc/t/")).unwrap();
-			let render = || RENDERED_POST_CACHE.lock().unwrap().cache_set("page".into(), "old button".into());
+			let render = || {
+				RENDERED_POST_CACHE.lock().unwrap().cache_set(
+					"page".into(),
+					Rendered {
+						html: "old button".into(),
+						visit: None,
+					},
+				)
+			};
 			let rendered = || RENDERED_POST_CACHE.lock().unwrap().cache_get("page").is_some();
 			render();
 			save(post("/save")).await.unwrap();
@@ -303,6 +340,25 @@ mod tests {
 			unsave(post("/unsave")).await.unwrap();
 			assert!(!db::is_saved("abc") && !rendered());
 		});
+	}
+
+	#[test]
+	#[sealed_test(env = [("REDLIB_DB_PATH", "redlib.db")])]
+	fn only_a_reader_opening_a_whole_thread_is_a_visit() {
+		let runtime = tokio::runtime::Runtime::new().unwrap();
+		let open = |id: &str, purpose: &str, whole: bool| {
+			let req = Request::get("/").header("purpose", purpose).body(Body::empty()).unwrap();
+			let visit = whole.then(|| (id.to_string(), 7));
+			Rendered { html: String::new(), visit }.serve(&req);
+		};
+		runtime.block_on(async {
+			open("prefetched", "prefetch", true);
+			open("part", "", false);
+			open("opened", "", true);
+		});
+		// Dropping the runtime waits for the blocking writes.
+		drop(runtime);
+		assert_eq!(db::visited(&["prefetched", "part", "opened"]), HashMap::from([("opened".to_string(), 7)]));
 	}
 
 	const PERMALINK: &str = "/r/nyc/comments/1xadhhx/vandals_hit_nyc_subway/";

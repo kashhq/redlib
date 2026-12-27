@@ -19,6 +19,13 @@ pub struct CommentContext<'a> {
 	/// The page's comment sort, carried into "more" links so the next page keeps it.
 	pub sort: &'a str,
 	pub req: &'a Request<Body>,
+	/// The reader's previous visit (`db::new_since`): later comments are marked new.
+	pub new_since: Option<i64>,
+}
+
+/// How many of `comments` and their replies are marked new.
+pub fn count_new(comments: &[Comment]) -> usize {
+	comments.iter().map(|comment| usize::from(comment.is_new) + count_new(&comment.replies)).sum()
 }
 
 pub fn parse_comments(json: &Value, ctx: &CommentContext) -> Vec<Comment> {
@@ -119,6 +126,7 @@ fn build_comment(comment: &Value, replies: Vec<Comment>, ctx: &CommentContext) -
 	let is_moderator_comment = data["distinguished"].as_str().unwrap_or_default() == "moderator";
 	let is_stickied = data["stickied"].as_bool().unwrap_or_default();
 	let collapsed = (is_moderator_comment && is_stickied) || is_filtered || data["collapsed"] == true;
+	let is_new = kind == "t1" && !is_filtered && ctx.new_since.is_some_and(|since| unix_time as i64 > since);
 	let more_href = more_href(&kind, &id, parent_info[1], ctx);
 
 	Comment {
@@ -143,6 +151,7 @@ fn build_comment(comment: &Value, replies: Vec<Comment>, ctx: &CommentContext) -
 		awards,
 		collapsed,
 		is_filtered,
+		is_new,
 		more_count,
 		more_href,
 		prefs: Preferences::new(ctx.req),
@@ -165,6 +174,34 @@ mod tests {
 	use serde_json::json;
 
 	#[test]
+	fn comments_after_the_previous_visit_are_new() {
+		let req = Request::builder().uri("/r/rust/comments/p/t/").body(Body::empty()).unwrap();
+		let filters = HashSet::from(["u_muted".to_string()]);
+		let comment = |id: &str, author: &str, at: f64, replies: Value| json!({"kind": "t1", "data": {"id": id, "author": author, "created_utc": at, "parent_id": "t3_p", "replies": {"data": {"children": replies}}}});
+		let more = json!({"kind": "more", "data": {"id": "c", "count": 4, "parent_id": "t1_old", "created_utc": 300.0}});
+		let listing = json!({"data": {"children": [
+			comment("old", "x", 100.0, json!([comment("reply", "x", 201.0, json!([])), more])),
+			comment("at", "x", 200.0, json!([])),
+			comment("filtered", "muted", 300.0, json!([])),
+		]}});
+		let new = |new_since| {
+			let ctx = CommentContext {
+				post_link: "/r/rust/comments/p/t/",
+				post_author: "op",
+				highlighted_comment: "",
+				filters: &filters,
+				sort: "new",
+				req: &req,
+				new_since,
+			};
+			let comments = parse_comments(&listing, &ctx);
+			(count_new(&comments), comments[0].replies[0].is_new)
+		};
+		assert_eq!(new(Some(200)), (1, true));
+		assert_eq!(new(None), (0, false), "a first visit marks nothing");
+	}
+
+	#[test]
 	fn more_placeholders_link_to_their_cursor_in_the_page_sort() {
 		let req = Request::builder().uri("/r/rust/comments/p/t/").body(Body::empty()).unwrap();
 		let filters = HashSet::new();
@@ -175,6 +212,7 @@ mod tests {
 			filters: &filters,
 			sort: "new",
 			req: &req,
+			new_since: None,
 		};
 		let listing = json!({"data": {"children": [{"kind": "t1", "data": {
 			"id": "a", "author": "x", "body": "hi", "body_html": "<p>hi</p>", "parent_id": "t3_p",
