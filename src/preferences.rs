@@ -3,64 +3,39 @@
 
 use crate::config::get_setting;
 use crate::server::RequestExt;
-use cookie::Cookie;
 use hyper::{Body, Request};
 use libflate::deflate::{Decoder, Encoder};
-use revision::revisioned;
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashSet;
 use std::io::{Read, Write};
 
 #[derive(Default, Serialize, Deserialize, Debug, PartialEq, Eq)]
-#[revisioned(revision = 1)]
 pub struct Preferences {
-	#[revision(start = 1)]
 	#[serde(skip_serializing, skip_deserializing)]
 	pub available_themes: Vec<String>,
-	#[revision(start = 1)]
 	pub theme: String,
-	#[revision(start = 1)]
 	pub front_page: String,
-	#[revision(start = 1)]
 	pub layout: String,
-	#[revision(start = 1)]
 	pub wide: String,
-	#[revision(start = 1)]
 	pub blur_spoiler: String,
-	#[revision(start = 1)]
 	pub show_nsfw: String,
-	#[revision(start = 1)]
 	pub blur_nsfw: String,
-	#[revision(start = 1)]
 	pub hide_hls_notification: String,
-	#[revision(start = 1)]
 	pub video_quality: String,
-	#[revision(start = 1)]
 	pub hide_sidebar_and_summary: String,
-	#[revision(start = 1)]
 	pub use_hls: String,
-	#[revision(start = 1)]
 	pub autoplay_videos: String,
-	#[revision(start = 1)]
 	pub fixed_navbar: String,
-	#[revision(start = 1)]
 	pub disable_visit_reddit_confirmation: String,
-	#[revision(start = 1)]
 	pub comment_sort: String,
-	#[revision(start = 1)]
 	pub post_sort: String,
-	#[revision(start = 1)]
 	#[serde(serialize_with = "serialize_vec_with_plus", deserialize_with = "deserialize_vec_with_plus")]
 	pub subscriptions: Vec<String>,
-	#[revision(start = 1)]
 	#[serde(serialize_with = "serialize_vec_with_plus", deserialize_with = "deserialize_vec_with_plus")]
 	pub filters: Vec<String>,
-	#[revision(start = 1)]
 	pub hide_awards: String,
-	#[revision(start = 1)]
 	pub hide_score: String,
-	#[revision(start = 1)]
 	pub remove_default_feeds: String,
 }
 
@@ -128,14 +103,10 @@ impl Preferences {
 		serde_urlencoded::to_string(self).map_err(|e| e.to_string())
 	}
 
-	pub fn to_bincode(&self) -> Result<Vec<u8>, String> {
-		bincode::serialize(self).map_err(|e| e.to_string())
-	}
-	pub fn to_compressed_bincode(&self) -> Result<Vec<u8>, String> {
-		deflate_compress(self.to_bincode()?)
-	}
+	/// The settings page's export: bincode, deflated, in base2048. `settings::encoded_restore` reads it.
 	pub fn to_bincode_str(&self) -> Result<String, String> {
-		Ok(base2048::encode(&self.to_compressed_bincode()?))
+		let bytes = bincode::serialize(self).map_err(|e| e.to_string())?;
+		Ok(base2048::encode(&deflate_compress(bytes)?))
 	}
 }
 
@@ -157,75 +128,18 @@ pub fn get_filters(req: &Request<Body>) -> HashSet<String> {
 	setting(req, "filters").split('+').map(String::from).filter(|s| !s.is_empty()).collect::<HashSet<String>>()
 }
 
-/// Retrieve the value of a setting by name
+/// Retrieve the value of a setting by name: its cookie, else the instance's default. The two lists
+/// can span numbered cookies (`cookie_chain`), which are joined.
 pub fn setting(req: &Request<Body>, name: &str) -> String {
-	// Parse a cookie value from request
-
-	// If this was called with "subscriptions" and the "subscriptions" cookie has a value
-	if name == "subscriptions" && req.cookie("subscriptions").is_some() {
-		// Create subscriptions string
-		let mut subscriptions = String::new();
-
-		// Default subscriptions cookie
-		if req.cookie("subscriptions").is_some() {
-			subscriptions.push_str(req.cookie("subscriptions").unwrap().value());
-		}
-
-		// Start with first numbered subscription cookie
-		let mut subscriptions_number = 1;
-
-		// While whatever subscriptionsNUMBER cookie we're looking at has a value
-		while req.cookie(&format!("subscriptions{subscriptions_number}")).is_some() {
-			// Push whatever subscriptionsNUMBER cookie we're looking at into the subscriptions string
-			subscriptions.push_str(req.cookie(&format!("subscriptions{subscriptions_number}")).unwrap().value());
-
-			// Increment subscription cookie number
-			subscriptions_number += 1;
-		}
-
-		// Return the subscriptions cookies as one large string
-		subscriptions
+	let cookies = req.cookies();
+	let value = |name: &str| cookies.iter().find(|cookie| cookie.name() == name).map(|cookie| cookie.value());
+	let Some(first) = value(name) else {
+		return get_setting(&format!("REDLIB_DEFAULT_{}", name.to_uppercase())).unwrap_or_default();
+	};
+	if !matches!(name, "subscriptions" | "filters") {
+		return first.to_string();
 	}
-	// If this was called with "filters" and the "filters" cookie has a value
-	else if name == "filters" && req.cookie("filters").is_some() {
-		// Create filters string
-		let mut filters = String::new();
-
-		// Default filters cookie
-		if req.cookie("filters").is_some() {
-			filters.push_str(req.cookie("filters").unwrap().value());
-		}
-
-		// Start with first numbered filters cookie
-		let mut filters_number = 1;
-
-		// While whatever filtersNUMBER cookie we're looking at has a value
-		while req.cookie(&format!("filters{filters_number}")).is_some() {
-			// Push whatever filtersNUMBER cookie we're looking at into the filters string
-			filters.push_str(req.cookie(&format!("filters{filters_number}")).unwrap().value());
-
-			// Increment filters cookie number
-			filters_number += 1;
-		}
-
-		// Return the filters cookies as one large string
-		filters
-	}
-	// The above two still come to this if there was no existing value
-	else {
-		req
-			.cookie(name)
-			.unwrap_or_else(|| {
-				// If there is no cookie for this setting, try receiving a default from the config
-				if let Some(default) = get_setting(&format!("REDLIB_DEFAULT_{}", name.to_uppercase())) {
-					Cookie::new(name, default)
-				} else {
-					Cookie::from(name)
-				}
-			})
-			.value()
-			.to_string()
-	}
+	std::iter::once(first).chain((1..).map_while(|number| value(&format!("{name}{number}")))).collect()
 }
 
 /// Retrieve a `+`-delimited list setting (subscriptions, filters), sorted case-insensitively.
@@ -250,6 +164,17 @@ pub fn setting_or_default(req: &Request<Body>, name: &str, default: String) -> S
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_list_is_joined_from_its_numbered_cookies_up_to_the_first_gap() {
+		let req = Request::builder()
+			.header("cookie", "subscriptions=a+b; subscriptions1=+c; subscriptions3=+lost; theme=dark; theme1=x")
+			.body(Body::empty())
+			.unwrap();
+		assert_eq!(setting(&req, "subscriptions"), "a+b+c");
+		assert_eq!(setting(&req, "theme"), "dark", "only the two lists are chained");
+		assert_eq!(setting(&req, "filters"), "");
+	}
 
 	#[test]
 	fn serialize_prefs() {

@@ -3,10 +3,9 @@
 
 use crate::rewrite::format_url;
 use crate::utils::url_path_basename;
-use serde::Serialize;
 use serde_json::Value;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug)]
 pub struct Media {
 	pub url: String,
 	pub alt_url: String,
@@ -17,33 +16,22 @@ pub struct Media {
 }
 
 impl Media {
-	pub async fn parse(data: &Value) -> (String, Self, Vec<GalleryMedia>) {
+	pub fn parse(data: &Value) -> (String, Self, Vec<GalleryMedia>) {
 		let mut gallery = Vec::new();
 
-		// Define the various known places that Reddit might put video URLs.
-		let data_preview = &data["preview"]["reddit_video_preview"];
-		let secure_media = &data["secure_media"]["reddit_video"];
-		let crosspost_parent_media = &data["crosspost_parent_list"][0]["secure_media"]["reddit_video"];
+		// The places Reddit puts a video, first found first used.
+		let crosspost = &data["crosspost_parent_list"][0];
+		let video = [
+			&data["preview"]["reddit_video_preview"],
+			&data["secure_media"]["reddit_video"],
+			&crosspost["secure_media"]["reddit_video"],
+		]
+		.into_iter()
+		.find(|video| video["fallback_url"].is_string());
 
-		// If post is a video, return the video
-		let (post_type, url_val, alt_url_val) = if data_preview["fallback_url"].is_string() {
-			(
-				if data_preview["is_gif"].as_bool().unwrap_or(false) { "gif" } else { "video" },
-				&data_preview["fallback_url"],
-				Some(&data_preview["hls_url"]),
-			)
-		} else if secure_media["fallback_url"].is_string() {
-			(
-				if secure_media["is_gif"].as_bool().unwrap_or(false) { "gif" } else { "video" },
-				&secure_media["fallback_url"],
-				Some(&secure_media["hls_url"]),
-			)
-		} else if crosspost_parent_media["fallback_url"].is_string() {
-			(
-				if crosspost_parent_media["is_gif"].as_bool().unwrap_or(false) { "gif" } else { "video" },
-				&crosspost_parent_media["fallback_url"],
-				Some(&crosspost_parent_media["hls_url"]),
-			)
+		let (post_type, url_val, alt_url_val) = if let Some(video) = video {
+			let post_type = if video["is_gif"] == true { "gif" } else { "video" };
+			(post_type, &video["fallback_url"], Some(&video["hls_url"]))
 		} else if data["post_hint"].as_str().unwrap_or("") == "image" {
 			// Handle images, whether GIFs or pics
 			let preview = &data["preview"]["images"][0];
@@ -68,12 +56,9 @@ impl Media {
 			gallery = GalleryMedia::parse(&data["gallery_data"]["items"], &data["media_metadata"]);
 
 			("gallery", &data["url"], None)
-		} else if data["crosspost_parent_list"][0]["is_gallery"].as_bool().unwrap_or_default() {
+		} else if crosspost["is_gallery"].as_bool().unwrap_or_default() {
 			// If this post contains a gallery of images
-			gallery = GalleryMedia::parse(
-				&data["crosspost_parent_list"][0]["gallery_data"]["items"],
-				&data["crosspost_parent_list"][0]["media_metadata"],
-			);
+			gallery = GalleryMedia::parse(&crosspost["gallery_data"]["items"], &crosspost["media_metadata"]);
 
 			("gallery", &data["url"], None)
 		} else if data["is_reddit_media_domain"].as_bool().unwrap_or_default() && data["domain"] == "i.redd.it" {
@@ -114,7 +99,6 @@ impl Media {
 	}
 }
 
-#[derive(Serialize)]
 pub struct GalleryMedia {
 	pub url: String,
 	pub width: i64,

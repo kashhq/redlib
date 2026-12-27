@@ -1,5 +1,6 @@
 // askama's generated code for post.html compares against owned strings.
 #![allow(clippy::cmp_owned)]
+use crate::bounded_cache::BoundedCache;
 use crate::client::canonical_path;
 use crate::comments::{count_new, parse_comments, query_comments, CommentContext};
 use crate::db;
@@ -11,7 +12,6 @@ use crate::thread::{self, ThreadQuery};
 use crate::upstream_log::Cause;
 use crate::utils::{error, nsfw_landing, param, redirect, template};
 use askama::Template;
-use cached::{Cached, TimedSizedCache};
 use hyper::{Body, Request, Response};
 use regex::Regex;
 use std::collections::HashMap;
@@ -55,9 +55,12 @@ static COMMENT_SEARCH_CAPTURE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\
 // avoids re-fetching from Reddit, but parsing + rendering hundreds of
 // comments costs ~250ms of NAS CPU per request — and the hover-prefetch
 // flow renders every page twice (prefetch, then the real click). Keyed on
-// URI + cookies because prefs shape the HTML. 20 entries × ~400KB ≈ 8MB.
-static RENDERED_POST_CACHE: LazyLock<Mutex<TimedSizedCache<String, Rendered>>> =
-	LazyLock::new(|| Mutex::new(TimedSizedCache::with_size_and_lifespan(20, std::time::Duration::from_secs(30))));
+// URI + cookies because prefs shape the HTML. 8 MB holds about 20 long threads.
+static RENDERED_POST_CACHE: LazyLock<Mutex<BoundedCache<String, Rendered>>> = LazyLock::new(|| {
+	Mutex::new(BoundedCache::new(8 * 1024 * 1024, std::time::Duration::from_secs(30), |key, page: &Rendered| {
+		key.capacity() + page.html.capacity()
+	}))
+});
 
 #[derive(Clone)]
 struct Rendered {
@@ -81,7 +84,7 @@ impl Rendered {
 
 /// Saving redirects back to the post, whose cached page still shows the old save button.
 fn forget_rendered_posts() {
-	RENDERED_POST_CACHE.lock().unwrap().cache_clear();
+	RENDERED_POST_CACHE.lock().unwrap().clear();
 }
 
 fn html_response(html: String) -> Response<Body> {
@@ -149,7 +152,7 @@ fn canonical_target(path: &str, comment_id: Option<&str>, query: Option<&str>) -
 pub async fn item(req: Request<Body>) -> Result<Response<Body>, String> {
 	// Serve a recently rendered copy if one exists (see RENDERED_POST_CACHE)
 	let cache_key = format!("{}|{}", req.uri(), req.headers().get("cookie").and_then(|c| c.to_str().ok()).unwrap_or_default());
-	let cached = RENDERED_POST_CACHE.lock().unwrap().cache_get(&cache_key).cloned();
+	let cached = RENDERED_POST_CACHE.lock().unwrap().get(&cache_key).map(|(_, page)| page.clone());
 	if let Some(page) = cached {
 		return Ok(page.serve(&req));
 	}
@@ -173,7 +176,7 @@ pub async fn item(req: Request<Body>) -> Result<Response<Body>, String> {
 	};
 
 	// Parse the JSON into Post and Comment structs
-	let mut post = parse_post(&thread.post).await;
+	let mut post = parse_post(&thread.post);
 
 	let req_url = req.uri().to_string();
 	// Return landing page if this post if this Reddit deems this post
@@ -246,7 +249,7 @@ pub async fn item(req: Request<Body>) -> Result<Response<Body>, String> {
 	.render()
 	.unwrap_or_default();
 	let page = Rendered { html, visit };
-	RENDERED_POST_CACHE.lock().unwrap().cache_set(cache_key, page.clone());
+	RENDERED_POST_CACHE.lock().unwrap().insert(cache_key, page.clone());
 	Ok(page.serve(&req))
 }
 
@@ -325,7 +328,7 @@ mod tests {
 		tokio::runtime::Runtime::new().unwrap().block_on(async {
 			let post = |uri: &str| Request::post(uri).body(Body::from("post_id=abc&redirect=/r/rust/comments/abc/t/")).unwrap();
 			let render = || {
-				RENDERED_POST_CACHE.lock().unwrap().cache_set(
+				RENDERED_POST_CACHE.lock().unwrap().insert(
 					"page".into(),
 					Rendered {
 						html: "old button".into(),
@@ -333,7 +336,7 @@ mod tests {
 					},
 				)
 			};
-			let rendered = || RENDERED_POST_CACHE.lock().unwrap().cache_get("page").is_some();
+			let rendered = || RENDERED_POST_CACHE.lock().unwrap().get(&"page".into()).is_some();
 			render();
 			save(post("/save")).await.unwrap();
 			assert!(db::is_saved("abc") && !rendered());

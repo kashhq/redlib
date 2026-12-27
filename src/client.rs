@@ -1,4 +1,5 @@
 use crate::app_wire::{self, Ctx};
+use crate::bounded_cache::BoundedCache;
 use crate::breaker::{clock, unix_now, Breaker};
 use crate::dbg_msg;
 use crate::json_weight::heap_bytes;
@@ -8,7 +9,6 @@ use crate::rewrite::format_url;
 use crate::swr_cache::SwrCache;
 use crate::transport::{CRONET, OKHTTP};
 use crate::upstream_log;
-use cached::proc_macro::cached;
 use futures_lite::{future::Boxed, FutureExt};
 use log::{trace, warn};
 use percent_encoding::{percent_encode, CONTROLS};
@@ -16,7 +16,7 @@ use serde_json::Value;
 use std::future::Future;
 use std::result::Result;
 use std::sync::atomic::{AtomicU16, Ordering};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 use wreq::{header as wreq_header, Method, Response as WreqResponse};
 
@@ -46,79 +46,55 @@ const SHORT_URL_BASES: [&str; 2] = [ALTERNATIVE_REDDIT_URL_BASE, REDDIT_SHORT_UR
 /// value is `Ok(None)` if Reddit responded with a 3xx, but did not provide a
 /// `Location` header. An `Err(String)` is returned if Reddit responds with a
 /// 429, or if we were unable to decode the value in the `Location` header.
-#[cached(size = 1024, time = 600, result = true)]
-#[async_recursion::async_recursion]
+///
+/// Answers are kept for 10 minutes; `tries` bounds how many redirects are followed.
 pub async fn canonical_path(path: String, tries: i8) -> Result<Option<String>, String> {
-	if tries == 0 {
-		return Ok(None);
+	static RESOLVED: LazyLock<Mutex<BoundedCache<String, Option<String>>>> = LazyLock::new(|| {
+		Mutex::new(BoundedCache::new(256 * 1024, Duration::from_secs(600), |path, target| {
+			path.capacity() + target.as_ref().map_or(0, String::capacity)
+		}))
+	});
+	if let Some((_, target)) = RESOLVED.lock().unwrap().get(&path) {
+		return Ok(target.clone());
 	}
+	let target = resolve_path(path.clone(), tries).await?;
+	RESOLVED.lock().unwrap().insert(path, target.clone());
+	Ok(target)
+}
 
-	// for each URL pair, try the HEAD request
-	let res = {
+/// [`canonical_path`] without its cache.
+async fn resolve_path(mut path: String, tries: i8) -> Result<Option<String>, String> {
+	for _ in 0..tries {
 		// HEAD the path on each base in turn, stopping at the first that is not a client error.
 		let mut res = None;
 		for url_base in SHORT_URL_BASES {
 			res = reddit_short_head(path.clone(), true, url_base).await.ok();
-			if let Some(res) = &res {
-				if !res.status().is_client_error() {
-					break;
-				}
+			if res.as_ref().is_some_and(|res| !res.status().is_client_error()) {
+				break;
 			}
 		}
-		res
-	};
+		let res = res.ok_or("Unable to make HEAD request to Reddit.")?;
+		let location = res.headers().get(wreq_header::LOCATION);
 
-	let res = res.ok_or_else(|| "Unable to make HEAD request to Reddit.".to_string())?;
-	let status = res.status().as_u16();
-	let policy_error = res.headers().get(wreq_header::RETRY_AFTER).is_some();
-
-	match status {
-		// If Reddit responds with a 2xx, then the path is already canonical.
-		200..=299 => Ok(Some(path)),
-
-		// If Reddit responds with a 301, then the path is redirected.
-		301 => match res.headers().get(wreq_header::LOCATION) {
-			Some(val) => {
-				let Ok(original) = val.to_str() else {
-					return Err("Unable to decode Location header.".to_string());
-				};
-
-				// We need to strip the .json suffix from the original path.
-				// In addition, we want to remove share parameters.
-				// Cut it off here instead of letting it propagate all the way
-				// to main.rs
-				let stripped_uri = original.strip_suffix(".json").unwrap_or(original).split('?').next().unwrap_or_default();
-
-				// The reason why we now have to format_url, is because the new OAuth
-				// endpoints seem to return full paths, instead of relative paths.
-				// So we need to strip the .json suffix from the original path, and
-				// also remove all Reddit domain parts with format_url.
-				// Otherwise, it will literally redirect to Reddit.com.
-				let uri = format_url(stripped_uri);
-
-				// Decrement tries and try again
-				canonical_path(uri, tries - 1).await
+		match res.status().as_u16() {
+			// The path is already canonical.
+			200..=299 => return Ok(Some(path)),
+			301 => {
+				let Some(location) = location else { return Ok(None) };
+				let location = location.to_str().map_err(|_| "Unable to decode Location header.")?;
+				// Drop the .json suffix and the share parameters here, before they reach main.rs. OAuth
+				// endpoints answer full URLs, so format_url strips the Reddit domain; otherwise we would
+				// redirect the reader to reddit.com.
+				path = format_url(location.strip_suffix(".json").unwrap_or(location).split('?').next().unwrap_or_default());
 			}
-			None => Ok(None),
-		},
-
-		// If Reddit responds with anything other than 3xx (except for the 2xx and 301
-		// as above), return a None.
-		300..=399 => Ok(None),
-
-		// Rate limiting
-		429 => Err("Too many requests.".to_string()),
-
-		// Special condition rate limiting - https://github.com/redlib-org/redlib/issues/229
-		403 if policy_error => Err("Too many requests.".to_string()),
-
-		_ => Ok(
-			res
-				.headers()
-				.get(wreq_header::LOCATION)
-				.map(|val| percent_encode(val.as_bytes(), CONTROLS).to_string().trim_start_matches(REDDIT_URL_BASE).to_string()),
-		),
+			300..=399 => return Ok(None),
+			429 => return Err("Too many requests.".to_string()),
+			// Rate limiting in disguise: https://github.com/redlib-org/redlib/issues/229
+			403 if res.headers().contains_key(wreq_header::RETRY_AFTER) => return Err("Too many requests.".to_string()),
+			_ => return Ok(location.map(|val| percent_encode(val.as_bytes(), CONTROLS).to_string().trim_start_matches(REDDIT_URL_BASE).to_string())),
+		}
 	}
+	Ok(None)
 }
 
 /// Makes a GET request to Reddit at `path`. By default, this will honor HTTP

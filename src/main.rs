@@ -14,88 +14,29 @@ use redlib::preferences::ThemeAssets;
 use redlib::server::{self, RequestExt};
 use redlib::startup_check::rate_limit_check;
 use redlib::upstream_log::{self, Cause};
-use redlib::utils::{error, redirect};
+use redlib::utils::{disable_indexing, error, redirect};
 use redlib::{config, db, duplicates, headers, instance_info, post, search, settings, subreddit, subreddit_rss, user};
 
-// Create Services
+/// Two weeks in the browser; pages ask for `?v=<version>`, so a deploy is a new URL.
+const CACHE_ASSET: &str = "public, max-age=1209600, s-maxage=86400";
 
-// Required for the manifest to be valid
-async fn pwa_logo() -> Result<Response<Body>, String> {
-	Ok(
-		Response::builder()
-			.status(200)
-			.header("content-type", "image/png")
-			.header("Cache-Control", "public, max-age=1209600, s-maxage=86400")
-			.body(include_bytes!("../static/logo.png").as_ref().into())
-			.unwrap_or_default(),
-	)
-}
-
-// Required for iOS App Icons
-async fn iphone_logo() -> Result<Response<Body>, String> {
-	Ok(
-		Response::builder()
-			.status(200)
-			.header("content-type", "image/png")
-			.header("Cache-Control", "public, max-age=1209600, s-maxage=86400")
-			.body(include_bytes!("../static/apple-touch-icon.png").as_ref().into())
-			.unwrap_or_default(),
-	)
-}
-
-async fn favicon() -> Result<Response<Body>, String> {
-	Ok(
-		Response::builder()
-			.status(200)
-			.header("content-type", "image/vnd.microsoft.icon")
-			.header("Cache-Control", "public, max-age=1209600, s-maxage=86400")
-			.body(include_bytes!("../static/favicon.ico").as_ref().into())
-			.unwrap_or_default(),
-	)
-}
-
-async fn opensearch() -> Result<Response<Body>, String> {
-	Ok(
-		Response::builder()
-			.status(200)
-			.header("content-type", "application/opensearchdescription+xml")
-			.header("Cache-Control", "public, max-age=1209600, s-maxage=86400")
-			.body(include_bytes!("../static/opensearch.xml").as_ref().into())
-			.unwrap_or_default(),
-	)
-}
-
-async fn resource(body: &str, content_type: &str, cache: bool) -> Result<Response<Body>, String> {
-	let mut res = Response::builder()
-		.status(200)
-		.header("content-type", content_type)
-		.body(body.to_string().into())
-		.unwrap_or_default();
-
+/// A file compiled into the binary.
+fn asset(body: impl Into<Body>, content_type: &str, cache: bool) -> Response<Body> {
+	let mut res = Response::builder().header("content-type", content_type);
 	if cache {
-		if let Ok(val) = HeaderValue::from_str("public, max-age=1209600, s-maxage=86400") {
-			res.headers_mut().insert("Cache-Control", val);
-		}
+		res = res.header("Cache-Control", CACHE_ASSET);
 	}
-
-	Ok(res)
+	res.body(body.into()).unwrap_or_default()
 }
 
-async fn style() -> Result<Response<Body>, String> {
-	let mut res = include_str!("../static/style.css").to_string();
+/// The stylesheet with every theme after it.
+fn style() -> Response<Body> {
+	let mut css = include_str!("../static/style.css").to_string();
 	for file in ThemeAssets::iter() {
-		res.push('\n');
-		let theme = ThemeAssets::get(file.as_ref()).unwrap();
-		res.push_str(std::str::from_utf8(theme.data.as_ref()).unwrap());
+		css.push('\n');
+		css.push_str(std::str::from_utf8(&ThemeAssets::get(&file).unwrap().data).unwrap());
 	}
-	Ok(
-		Response::builder()
-			.status(200)
-			.header("content-type", "text/css")
-			.header("Cache-Control", "public, max-age=1209600, s-maxage=86400")
-			.body(res.to_string().into())
-			.unwrap_or_default(),
-	)
+	asset(css, "text/css", true)
 }
 
 #[tokio::main]
@@ -228,54 +169,38 @@ async fn main() {
 	}
 
 	// Read static files
-	app.at("/style.css").get(|_| style().boxed());
-	app
-		.at("/manifest.json")
-		.get(|_| resource(include_str!("../static/manifest.json"), "application/json", false).boxed());
+	macro_rules! serve {
+		($path:literal, $file:literal, $content_type:literal, $cache:literal) => {
+			app
+				.at($path)
+				.get(|_| async { Ok(asset(include_bytes!(concat!("../static/", $file)).as_slice(), $content_type, $cache)) }.boxed())
+		};
+	}
+	app.at("/style.css").get(|_| async { Ok(style()) }.boxed());
 	app.at("/robots.txt").get(|_| {
-		resource(
-			if match config::get_setting("REDLIB_ROBOTS_DISABLE_INDEXING") {
-				Some(val) => val == "on",
-				None => false,
-			} {
-				"User-agent: *\nDisallow: /"
-			} else {
-				"User-agent: *\nDisallow: /u/\nDisallow: /user/"
-			},
-			"text/plain",
-			true,
-		)
-		.boxed()
+		let rules = if disable_indexing() {
+			"User-agent: *\nDisallow: /"
+		} else {
+			"User-agent: *\nDisallow: /u/\nDisallow: /user/"
+		};
+		async move { Ok(asset(rules, "text/plain", true)) }.boxed()
 	});
-	app.at("/favicon.ico").get(|_| favicon().boxed());
-	app.at("/logo.png").get(|_| pwa_logo().boxed());
-	app.at("/touch-icon-iphone.png").get(|_| iphone_logo().boxed());
-	app.at("/apple-touch-icon.png").get(|_| iphone_logo().boxed());
-	app.at("/opensearch.xml").get(|_| opensearch().boxed());
-	app
-		// sw.js must stay uncached: browsers refetch it to detect service worker
-		// updates, and a long Cache-Control would pin clients to an old worker
-		.at("/sw.js")
-		.get(|_| resource(include_str!("../static/sw.js"), "application/javascript", false).boxed());
-	app
-		.at("/register-sw.js")
-		.get(|_| resource(include_str!("../static/register-sw.js"), "application/javascript", true).boxed());
-	app
-		.at("/playHLSVideo.js")
-		.get(|_| resource(include_str!("../static/playHLSVideo.js"), "text/javascript", true).boxed());
-	app
-		.at("/hls.min.js")
-		.get(|_| resource(include_str!("../static/hls.min.js"), "text/javascript", true).boxed());
-	app
-		.at("/highlighted.js")
-		.get(|_| resource(include_str!("../static/highlighted.js"), "text/javascript", true).boxed());
-	app.at("/copy.js").get(|_| resource(include_str!("../static/copy.js"), "text/javascript", true).boxed());
-	app
-		.at("/prefetch.js")
-		.get(|_| resource(include_str!("../static/prefetch.js"), "text/javascript", true).boxed());
-	app
-		.at("/comment-collapse.js")
-		.get(|_| resource(include_str!("../static/comment-collapse.js"), "text/javascript", true).boxed());
+	serve!("/manifest.json", "manifest.json", "application/json", false);
+	serve!("/favicon.ico", "favicon.ico", "image/vnd.microsoft.icon", true);
+	serve!("/logo.png", "logo.png", "image/png", true);
+	serve!("/touch-icon-iphone.png", "apple-touch-icon.png", "image/png", true);
+	serve!("/apple-touch-icon.png", "apple-touch-icon.png", "image/png", true);
+	serve!("/opensearch.xml", "opensearch.xml", "application/opensearchdescription+xml", true);
+	// sw.js must stay uncached: browsers refetch it to detect service worker
+	// updates, and a long Cache-Control would pin clients to an old worker
+	serve!("/sw.js", "sw.js", "application/javascript", false);
+	serve!("/register-sw.js", "register-sw.js", "application/javascript", true);
+	serve!("/playHLSVideo.js", "playHLSVideo.js", "text/javascript", true);
+	serve!("/hls.min.js", "hls.min.js", "text/javascript", true);
+	serve!("/highlighted.js", "highlighted.js", "text/javascript", true);
+	serve!("/copy.js", "copy.js", "text/javascript", true);
+	serve!("/prefetch.js", "prefetch.js", "text/javascript", true);
+	serve!("/comment-collapse.js", "comment-collapse.js", "text/javascript", true);
 
 	// Proxy media through Redlib
 	app.at("/vid/:id/dash/:size").get(|r| proxy(r, "https://v.redd.it/{id}/DASH_{size}").boxed());

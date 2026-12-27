@@ -9,192 +9,64 @@ pub static CONFIG: LazyLock<Config> = LazyLock::new(Config::load);
 /// will be the base of a link, to display removed content (on another site).
 pub const DEFAULT_PUSHSHIFT_FRONTEND: &str = "undelete.pullpush.io";
 
-/// Stores the configuration parsed from the environment variables and the
-/// config file. `Config::Default()` contains None for each setting.
-/// When adding more config settings, add it to `Config::load`,
-/// `get_setting_from_config`, both below, as well as
-/// `instance_info::InstanceInfo.to_string`(), README.md and .env.example.
-#[derive(Default, Serialize, Deserialize, Clone, Debug)]
-pub struct Config {
-	#[serde(rename = "REDLIB_SFW_ONLY")]
-	#[serde(alias = "LIBREDDIT_SFW_ONLY")]
-	pub(crate) sfw_only: Option<String>,
-
-	#[serde(rename = "REDLIB_DEFAULT_THEME")]
-	#[serde(alias = "LIBREDDIT_DEFAULT_THEME")]
-	pub(crate) default_theme: Option<String>,
-
-	#[serde(rename = "REDLIB_DEFAULT_FRONT_PAGE")]
-	#[serde(alias = "LIBREDDIT_DEFAULT_FRONT_PAGE")]
-	pub(crate) default_front_page: Option<String>,
-
-	#[serde(rename = "REDLIB_DEFAULT_LAYOUT")]
-	#[serde(alias = "LIBREDDIT_DEFAULT_LAYOUT")]
-	pub(crate) default_layout: Option<String>,
-
-	#[serde(rename = "REDLIB_DEFAULT_WIDE")]
-	#[serde(alias = "LIBREDDIT_DEFAULT_WIDE")]
-	pub(crate) default_wide: Option<String>,
-
-	#[serde(rename = "REDLIB_DEFAULT_COMMENT_SORT")]
-	#[serde(alias = "LIBREDDIT_DEFAULT_COMMENT_SORT")]
-	pub(crate) default_comment_sort: Option<String>,
-
-	#[serde(rename = "REDLIB_DEFAULT_POST_SORT")]
-	#[serde(alias = "LIBREDDIT_DEFAULT_POST_SORT")]
-	pub(crate) default_post_sort: Option<String>,
-
-	#[serde(rename = "REDLIB_DEFAULT_BLUR_SPOILER")]
-	#[serde(alias = "LIBREDDIT_DEFAULT_BLUR_SPOILER")]
-	pub(crate) default_blur_spoiler: Option<String>,
-
-	#[serde(rename = "REDLIB_DEFAULT_SHOW_NSFW")]
-	#[serde(alias = "LIBREDDIT_DEFAULT_SHOW_NSFW")]
-	pub(crate) default_show_nsfw: Option<String>,
-
-	#[serde(rename = "REDLIB_DEFAULT_BLUR_NSFW")]
-	#[serde(alias = "LIBREDDIT_DEFAULT_BLUR_NSFW")]
-	pub(crate) default_blur_nsfw: Option<String>,
-
-	#[serde(rename = "REDLIB_DEFAULT_USE_HLS")]
-	#[serde(alias = "LIBREDDIT_DEFAULT_USE_HLS")]
-	pub(crate) default_use_hls: Option<String>,
-
-	#[serde(rename = "REDLIB_DEFAULT_HIDE_HLS_NOTIFICATION")]
-	#[serde(alias = "LIBREDDIT_DEFAULT_HIDE_HLS_NOTIFICATION")]
-	pub(crate) default_hide_hls_notification: Option<String>,
-
-	#[serde(rename = "REDLIB_DEFAULT_HIDE_AWARDS")]
-	#[serde(alias = "LIBREDDIT_DEFAULT_HIDE_AWARDS")]
-	pub(crate) default_hide_awards: Option<String>,
-
-	#[serde(rename = "REDLIB_DEFAULT_HIDE_SIDEBAR_AND_SUMMARY")]
-	#[serde(alias = "LIBREDDIT_DEFAULT_HIDE_SIDEBAR_AND_SUMMARY")]
-	pub(crate) default_hide_sidebar_and_summary: Option<String>,
-
-	#[serde(rename = "REDLIB_DEFAULT_HIDE_SCORE")]
-	#[serde(alias = "LIBREDDIT_DEFAULT_HIDE_SCORE")]
-	pub(crate) default_hide_score: Option<String>,
-
-	#[serde(rename = "REDLIB_DEFAULT_SUBSCRIPTIONS")]
-	#[serde(alias = "LIBREDDIT_DEFAULT_SUBSCRIPTIONS")]
-	pub(crate) default_subscriptions: Option<String>,
-
-	#[serde(rename = "REDLIB_DEFAULT_FILTERS")]
-	#[serde(alias = "LIBREDDIT_DEFAULT_FILTERS")]
-	pub(crate) default_filters: Option<String>,
-
-	#[serde(rename = "REDLIB_DEFAULT_DISABLE_VISIT_REDDIT_CONFIRMATION")]
-	#[serde(alias = "LIBREDDIT_DEFAULT_DISABLE_VISIT_REDDIT_CONFIRMATION")]
-	pub(crate) default_disable_visit_reddit_confirmation: Option<String>,
-
-	#[serde(rename = "REDLIB_BANNER")]
-	#[serde(alias = "LIBREDDIT_BANNER")]
-	pub(crate) banner: Option<String>,
-
-	#[serde(rename = "REDLIB_ROBOTS_DISABLE_INDEXING")]
-	#[serde(alias = "LIBREDDIT_ROBOTS_DISABLE_INDEXING")]
-	pub(crate) robots_disable_indexing: Option<String>,
-
-	#[serde(rename = "REDLIB_PUSHSHIFT_FRONTEND")]
-	#[serde(alias = "LIBREDDIT_PUSHSHIFT_FRONTEND")]
-	pub(crate) pushshift: Option<String>,
-
-	#[serde(rename = "REDLIB_ENABLE_RSS")]
-	pub(crate) enable_rss: Option<String>,
-
-	#[serde(rename = "REDLIB_FULL_URL")]
-	pub(crate) full_url: Option<String>,
-
-	#[serde(rename = "REDLIB_DEFAULT_REMOVE_DEFAULT_FEEDS")]
-	pub(crate) default_remove_default_feeds: Option<String>,
-
-	/// Named feeds: `Name:sub1+sub2|Name2:sub3+sub4`. Declaration order is display
-	/// order. Fork feature — instance config, not a user pref (see utils::FEEDS).
-	#[serde(rename = "REDLIB_DEFAULT_FEEDS")]
-	pub(crate) default_feeds: Option<String>,
-}
-
-impl Config {
-	/// Load the configuration from the environment variables and the config file.
-	/// In the case that there are no environment variables set and there is no
-	/// config file, this function returns a Config that contains all None values.
-	pub fn load() -> Self {
-		let load_config = |name: &str| {
-			let new_file = read_to_string(name);
-			new_file.ok().and_then(|new_file| toml::from_str::<Self>(&new_file).ok())
-		};
-
-		let config = load_config("redlib.toml").or_else(|| load_config("libreddit.toml")).unwrap_or_default();
-
-		// This function defines the order of preference - first check for
-		// environment variables with "REDLIB", then check the legacy LIBREDDIT
-		// option, then check the config, then if all are `None`, return a `None`
-		let parse = |key: &str| -> Option<String> {
-			// Return the first non-`None` value
-			// If all are `None`, return `None`
-			let legacy_key = key.replace("REDLIB_", "LIBREDDIT_");
-			var(key).ok().or_else(|| var(legacy_key).ok()).or_else(|| get_setting_from_config(key, &config))
-		};
-		Self {
-			sfw_only: parse("REDLIB_SFW_ONLY"),
-			default_theme: parse("REDLIB_DEFAULT_THEME"),
-			default_front_page: parse("REDLIB_DEFAULT_FRONT_PAGE"),
-			default_layout: parse("REDLIB_DEFAULT_LAYOUT"),
-			default_post_sort: parse("REDLIB_DEFAULT_POST_SORT"),
-			default_wide: parse("REDLIB_DEFAULT_WIDE"),
-			default_comment_sort: parse("REDLIB_DEFAULT_COMMENT_SORT"),
-			default_blur_spoiler: parse("REDLIB_DEFAULT_BLUR_SPOILER"),
-			default_show_nsfw: parse("REDLIB_DEFAULT_SHOW_NSFW"),
-			default_blur_nsfw: parse("REDLIB_DEFAULT_BLUR_NSFW"),
-			default_use_hls: parse("REDLIB_DEFAULT_USE_HLS"),
-			default_hide_hls_notification: parse("REDLIB_DEFAULT_HIDE_HLS_NOTIFICATION"),
-			default_hide_awards: parse("REDLIB_DEFAULT_HIDE_AWARDS"),
-			default_hide_sidebar_and_summary: parse("REDLIB_DEFAULT_HIDE_SIDEBAR_AND_SUMMARY"),
-			default_hide_score: parse("REDLIB_DEFAULT_HIDE_SCORE"),
-			default_subscriptions: parse("REDLIB_DEFAULT_SUBSCRIPTIONS"),
-			default_filters: parse("REDLIB_DEFAULT_FILTERS"),
-			default_disable_visit_reddit_confirmation: parse("REDLIB_DEFAULT_DISABLE_VISIT_REDDIT_CONFIRMATION"),
-			banner: parse("REDLIB_BANNER"),
-			robots_disable_indexing: parse("REDLIB_ROBOTS_DISABLE_INDEXING"),
-			pushshift: parse("REDLIB_PUSHSHIFT_FRONTEND"),
-			enable_rss: parse("REDLIB_ENABLE_RSS"),
-			full_url: parse("REDLIB_FULL_URL"),
-			default_remove_default_feeds: parse("REDLIB_DEFAULT_REMOVE_DEFAULT_FEEDS"),
-			default_feeds: parse("REDLIB_DEFAULT_FEEDS"),
+/// Declares `Config` from one line per setting: its field, its name in the environment and the
+/// config file, and the name the config file had under Libreddit.
+macro_rules! config {
+	($($field:ident: $name:literal $(| $legacy:literal)?,)*) => {
+		/// The settings from the environment and the config file; None where neither sets one.
+		#[derive(Default, Serialize, Deserialize, Clone, Debug)]
+		pub struct Config {
+			$(#[serde(rename = $name $(, alias = $legacy)?)] pub(crate) $field: Option<String>,)*
 		}
-	}
+
+		impl Config {
+			/// The environment first (`REDLIB_*`, then the legacy `LIBREDDIT_*`), then the config file.
+			pub fn load() -> Self {
+				let file = |name: &str| toml::from_str::<Self>(&read_to_string(name).ok()?).ok();
+				let file = file("redlib.toml").or_else(|| file("libreddit.toml")).unwrap_or_default();
+				let env = |name: &str| var(name).or_else(|_| var(name.replace("REDLIB_", "LIBREDDIT_"))).ok();
+				Self { $($field: env($name).or(file.$field),)* }
+			}
+		}
+
+		fn get_setting_from_config(name: &str, config: &Config) -> Option<String> {
+			match name {
+				$($name => config.$field.clone(),)*
+				_ => None,
+			}
+		}
+	};
 }
 
-fn get_setting_from_config(name: &str, config: &Config) -> Option<String> {
-	match name {
-		"REDLIB_SFW_ONLY" => config.sfw_only.clone(),
-		"REDLIB_DEFAULT_THEME" => config.default_theme.clone(),
-		"REDLIB_DEFAULT_FRONT_PAGE" => config.default_front_page.clone(),
-		"REDLIB_DEFAULT_LAYOUT" => config.default_layout.clone(),
-		"REDLIB_DEFAULT_COMMENT_SORT" => config.default_comment_sort.clone(),
-		"REDLIB_DEFAULT_POST_SORT" => config.default_post_sort.clone(),
-		"REDLIB_DEFAULT_BLUR_SPOILER" => config.default_blur_spoiler.clone(),
-		"REDLIB_DEFAULT_SHOW_NSFW" => config.default_show_nsfw.clone(),
-		"REDLIB_DEFAULT_BLUR_NSFW" => config.default_blur_nsfw.clone(),
-		"REDLIB_DEFAULT_USE_HLS" => config.default_use_hls.clone(),
-		"REDLIB_DEFAULT_HIDE_HLS_NOTIFICATION" => config.default_hide_hls_notification.clone(),
-		"REDLIB_DEFAULT_WIDE" => config.default_wide.clone(),
-		"REDLIB_DEFAULT_HIDE_AWARDS" => config.default_hide_awards.clone(),
-		"REDLIB_DEFAULT_HIDE_SIDEBAR_AND_SUMMARY" => config.default_hide_sidebar_and_summary.clone(),
-		"REDLIB_DEFAULT_HIDE_SCORE" => config.default_hide_score.clone(),
-		"REDLIB_DEFAULT_SUBSCRIPTIONS" => config.default_subscriptions.clone(),
-		"REDLIB_DEFAULT_FILTERS" => config.default_filters.clone(),
-		"REDLIB_DEFAULT_DISABLE_VISIT_REDDIT_CONFIRMATION" => config.default_disable_visit_reddit_confirmation.clone(),
-		"REDLIB_BANNER" => config.banner.clone(),
-		"REDLIB_ROBOTS_DISABLE_INDEXING" => config.robots_disable_indexing.clone(),
-		"REDLIB_PUSHSHIFT_FRONTEND" => config.pushshift.clone(),
-		"REDLIB_ENABLE_RSS" => config.enable_rss.clone(),
-		"REDLIB_FULL_URL" => config.full_url.clone(),
-		"REDLIB_DEFAULT_REMOVE_DEFAULT_FEEDS" => config.default_remove_default_feeds.clone(),
-		"REDLIB_DEFAULT_FEEDS" => config.default_feeds.clone(),
-		_ => None,
-	}
+// A new setting is a line here, one in `instance_info::InstanceInfo`'s two renderings, README.md and
+// .env.example. `default_feeds` is the fork's own: `Name:sub1+sub2|Name2:sub3`, in display order;
+// instance config, not a user preference (see utils::FEEDS).
+config! {
+	sfw_only: "REDLIB_SFW_ONLY" | "LIBREDDIT_SFW_ONLY",
+	default_theme: "REDLIB_DEFAULT_THEME" | "LIBREDDIT_DEFAULT_THEME",
+	default_front_page: "REDLIB_DEFAULT_FRONT_PAGE" | "LIBREDDIT_DEFAULT_FRONT_PAGE",
+	default_layout: "REDLIB_DEFAULT_LAYOUT" | "LIBREDDIT_DEFAULT_LAYOUT",
+	default_wide: "REDLIB_DEFAULT_WIDE" | "LIBREDDIT_DEFAULT_WIDE",
+	default_comment_sort: "REDLIB_DEFAULT_COMMENT_SORT" | "LIBREDDIT_DEFAULT_COMMENT_SORT",
+	default_post_sort: "REDLIB_DEFAULT_POST_SORT" | "LIBREDDIT_DEFAULT_POST_SORT",
+	default_blur_spoiler: "REDLIB_DEFAULT_BLUR_SPOILER" | "LIBREDDIT_DEFAULT_BLUR_SPOILER",
+	default_show_nsfw: "REDLIB_DEFAULT_SHOW_NSFW" | "LIBREDDIT_DEFAULT_SHOW_NSFW",
+	default_blur_nsfw: "REDLIB_DEFAULT_BLUR_NSFW" | "LIBREDDIT_DEFAULT_BLUR_NSFW",
+	default_use_hls: "REDLIB_DEFAULT_USE_HLS" | "LIBREDDIT_DEFAULT_USE_HLS",
+	default_hide_hls_notification: "REDLIB_DEFAULT_HIDE_HLS_NOTIFICATION" | "LIBREDDIT_DEFAULT_HIDE_HLS_NOTIFICATION",
+	default_hide_awards: "REDLIB_DEFAULT_HIDE_AWARDS" | "LIBREDDIT_DEFAULT_HIDE_AWARDS",
+	default_hide_sidebar_and_summary: "REDLIB_DEFAULT_HIDE_SIDEBAR_AND_SUMMARY" | "LIBREDDIT_DEFAULT_HIDE_SIDEBAR_AND_SUMMARY",
+	default_hide_score: "REDLIB_DEFAULT_HIDE_SCORE" | "LIBREDDIT_DEFAULT_HIDE_SCORE",
+	default_subscriptions: "REDLIB_DEFAULT_SUBSCRIPTIONS" | "LIBREDDIT_DEFAULT_SUBSCRIPTIONS",
+	default_filters: "REDLIB_DEFAULT_FILTERS" | "LIBREDDIT_DEFAULT_FILTERS",
+	default_disable_visit_reddit_confirmation: "REDLIB_DEFAULT_DISABLE_VISIT_REDDIT_CONFIRMATION" | "LIBREDDIT_DEFAULT_DISABLE_VISIT_REDDIT_CONFIRMATION",
+	banner: "REDLIB_BANNER" | "LIBREDDIT_BANNER",
+	robots_disable_indexing: "REDLIB_ROBOTS_DISABLE_INDEXING" | "LIBREDDIT_ROBOTS_DISABLE_INDEXING",
+	pushshift: "REDLIB_PUSHSHIFT_FRONTEND" | "LIBREDDIT_PUSHSHIFT_FRONTEND",
+	enable_rss: "REDLIB_ENABLE_RSS",
+	full_url: "REDLIB_FULL_URL",
+	default_remove_default_feeds: "REDLIB_DEFAULT_REMOVE_DEFAULT_FEEDS",
+	default_feeds: "REDLIB_DEFAULT_FEEDS",
 }
 
 /// Retrieves setting from environment variable or config file.

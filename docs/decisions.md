@@ -355,3 +355,10 @@ Idea: send the header and post first, then the comments as they arrive. A listin
 Decision: not built. One reader finds the page fast enough, and the comments, usually what a thread is opened for, would barely come sooner.
 Costs: the status goes out before the comments, so the NSFW and quarantine checks must come first; `compress_response` buffers the whole body and would have to flush in pieces; the "N new" count moves below the post; a listing's copy can be 5 min old. Comment links and searches would stay as they are.
 Consequence: revisit if opening a post feels slow, first testing that the reverse proxy and tunnel pass partial responses on, or the gain is lost. If Reddit limits the instance again, reusing the listing's post alone saves the call without streaming.
+
+## 2026-12-26 — Duplicate code and four dependencies removed, behaviour unchanged
+Why: a post was parsed by two near-copies, every setting was written out in four places, three listing handlers repeated their whole template for the "nothing fetched" case, and `cached` stood beside the fork's own `BoundedCache`.
+Decision: one `build_post` under `listed_post` (a listing, honours `hide_score`) and `parse_post` (a thread page: moderator removal, fenced code); one line per setting in `config!`; `BoundedCache` for rendered posts (8 MB) and resolved links. `cached`, `async-recursion`, `revision` and `serde_json_path` are gone, 16 crates in all.
+Gotchas: `rewrite_emotes` was dead, since comments from GraphQL never carry `media_metadata` (posts do; the `/emote` proxy stays for cached pages). `determine_compressor` was memoized without a bound on a header the client chooses.
+Checked: 249 pages rendered offline by the old and new code from the same data, byte-identical but for the version.
+Consequence: half the lines cannot go with the same behaviour; going further means dropping features, not rewriting them.

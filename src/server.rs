@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 #![allow(clippy::cmp_owned)]
 
 use cookie::Cookie;
@@ -14,8 +13,8 @@ use std::{pin::Pin, result::Result, string::ToString};
 use time::{Duration, OffsetDateTime};
 
 use crate::compression::compress_response;
-use crate::config;
 use crate::upstream_log;
+use crate::utils::disable_indexing;
 
 const BANNED_USER_AGENTS: &[&str] = &[
 	"AI2Bot",
@@ -142,7 +141,6 @@ pub trait RequestExt {
 }
 
 pub trait ResponseExt {
-	fn cookies(&self) -> Vec<Cookie<'_>>;
 	fn insert_cookie(&mut self, cookie: Cookie<'_>);
 	/// A preference cookie: site-wide, HttpOnly, kept for 52 weeks. `remove_cookie` expires one.
 	fn insert_persistent_cookie(&mut self, name: String, value: String);
@@ -183,17 +181,6 @@ impl RequestExt for Request<Body> {
 }
 
 impl ResponseExt for Response<Body> {
-	fn cookies(&self) -> Vec<Cookie<'_>> {
-		self.headers().get("Cookie").map_or(Vec::new(), |header| {
-			header
-				.to_str()
-				.unwrap_or_default()
-				.split("; ")
-				.map(|cookie| Cookie::parse(cookie).unwrap_or_else(|_| Cookie::from("")))
-				.collect()
-		})
-	}
-
 	fn insert_cookie(&mut self, cookie: Cookie<'_>) {
 		if let Ok(val) = header::HeaderValue::from_str(&cookie.to_string()) {
 			self.headers_mut().append("Set-Cookie", val);
@@ -273,10 +260,7 @@ impl Server {
 
 					// Catch robots.txt-disrespecful bots who still identify themselves
 					// Typically justified as "human triggered" actions.
-					if match config::get_setting("REDLIB_ROBOTS_DISABLE_INDEXING") {
-						Some(val) => val == "on",
-						None => false,
-					} {
+					if disable_indexing() {
 						if let Some(user_agent) = req_headers.get("user-agent") {
 							if let Ok(user_agent_str) = user_agent.to_str() {
 								for banned in BANNED_USER_AGENTS {

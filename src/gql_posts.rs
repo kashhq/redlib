@@ -266,7 +266,7 @@ mod tests {
 		assert!(data["url_overridden_by_dest"].is_null());
 		assert_eq!(data["thumbnail"], "self");
 		assert_eq!((data["suggested_sort"].as_str(), data["distinguished"].as_str()), (Some("qa"), Some("moderator")));
-		let post = parse_post(&thing).await;
+		let post = parse_post(&thing);
 		assert_eq!((post.post_type.as_str(), post.title.as_str(), post.community.as_str()), ("self", "A title", "sub"));
 		assert_eq!((post.author.name.as_str(), post.score.0.as_str(), post.comments.0.as_str()), ("alice", "42", "7"));
 		assert_eq!((post.upvote_ratio, post.created_ts, post.flags.spoiler), (93, 1792459204, true));
@@ -280,13 +280,13 @@ mod tests {
 	async fn an_image_post_is_an_image_and_an_animated_one_a_gif() {
 		let still = json!({ "source": source("https://preview.redd.it/i.jpeg?s=1", 2160, 3240), "small": source("https://preview.redd.it/i.jpeg?width=108", 108, 162) });
 		let image = base(json!({ "postHint": "IMAGE", "domain": "i.redd.it", "url": "https://i.redd.it/i.jpeg", "media": {"typeHint": "IMAGE", "still": still} }));
-		let (kind, media, _) = Media::parse(&post(&image)["data"]).await;
+		let (kind, media, _) = Media::parse(&post(&image)["data"]);
 		assert_eq!((kind.as_str(), media.url.as_str(), media.width, media.height), ("image", "/img/i.jpeg", 2160, 3240));
 		assert_eq!(post(&image)["data"]["preview"]["images"][0]["resolutions"][0]["width"], 108);
 
 		let mut gif = image.clone();
 		gif["media"]["animated"] = json!({ "mp4_source": source("https://preview.redd.it/g.gif?format=mp4&s=2", 720, 720) });
-		let (kind, media, _) = Media::parse(&post(&gif)["data"]).await;
+		let (kind, media, _) = Media::parse(&post(&gif)["data"]);
 		assert_eq!((kind.as_str(), media.url.as_str()), ("gif", "/preview/pre/g.gif?format=mp4&s=2"));
 	}
 
@@ -305,7 +305,7 @@ mod tests {
 		let data = &post(&video)["data"];
 		assert_eq!(data["post_hint"], "hosted:video");
 		assert_eq!(data["secure_media"]["reddit_video"]["fallback_url"], "https://v.redd.it/vid1/CMAF_480.mp4?source=fallback");
-		let (kind, media, _) = Media::parse(data).await;
+		let (kind, media, _) = Media::parse(data);
 		assert_eq!((kind.as_str(), media.url.as_str()), ("video", "/vid/vid1/cmaf/480.mp4"));
 		assert_eq!(media.alt_url, "/hls/vid1/HLSPlaylist.m3u8?a=1");
 		assert_eq!(media.poster, "/preview/external-pre/p.png?s=3");
@@ -334,7 +334,7 @@ mod tests {
 		);
 		let data = &post(&node)["data"];
 		assert_eq!(data["media_metadata"]["m2"]["s"]["gif"], "https://i.redd.it/m2.jpg");
-		let (kind, _, gallery) = Media::parse(data).await;
+		let (kind, _, gallery) = Media::parse(data);
 		assert_eq!((kind.as_str(), gallery.len()), ("gallery", 2));
 		assert_eq!((gallery[0].url.as_str(), gallery[0].width, gallery[0].caption.as_str()), ("/img/m1.jpg", 800, "cap"));
 	}
@@ -346,7 +346,7 @@ mod tests {
 		let data = &post(&node)["data"];
 		assert_eq!(data["crosspost_parent"], "t3_root");
 		assert_eq!(data["crosspost_parent_list"][0]["id"], "root");
-		let (kind, media, _) = Media::parse(data).await;
+		let (kind, media, _) = Media::parse(data);
 		assert_eq!((kind.as_str(), media.url.as_str()), ("video", "/vid/vid1/dash/480.mp4"));
 	}
 

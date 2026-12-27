@@ -2,9 +2,9 @@
 //! `Comment` tree `templates/comment.html` renders. Used by `post::item`.
 
 use crate::config::get_setting;
-use crate::model::{Author, Awards, Comment, Flair, FlairPart};
+use crate::model::{Author, Award, Comment, Flair, FlairPart};
 use crate::preferences::Preferences;
-use crate::rewrite::rewrite_emotes;
+use crate::rewrite::{render_bullet_lists, rewrite_urls};
 use crate::utils::{format_num, time, val};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -79,7 +79,7 @@ fn build_comment(comment: &Value, replies: Vec<Comment>, ctx: &CommentContext) -
 			get_setting("REDLIB_PUSHSHIFT_FRONTEND").unwrap_or_else(|| String::from(crate::config::DEFAULT_PUSHSHIFT_FRONTEND)),
 		)
 	} else {
-		rewrite_emotes(&data["media_metadata"], val(comment, "body_html"))
+		rewrite_urls(&render_bullet_lists(&val(comment, "body_html")))
 	};
 	let kind = comment["kind"].as_str().unwrap_or_default().to_string();
 
@@ -95,7 +95,7 @@ fn build_comment(comment: &Value, replies: Vec<Comment>, ctx: &CommentContext) -
 	// at that nesting level: 0 for a continuation of a thread too deep to count.
 	let more_count = data["count"].as_i64().unwrap_or_default();
 
-	let awards: Awards = Awards::parse(&data["all_awardings"]);
+	let awards = Award::parse(&data["all_awardings"]);
 
 	let parent_kind_and_id = val(comment, "parent_id");
 	let parent_info = parent_kind_and_id.split('_').collect::<Vec<&str>>();
