@@ -58,7 +58,7 @@ Reviewed 2026-12-26: 47 open.
 | [#422](https://github.com/redlib-org/redlib/pull/422) | keyboard navigation | owner's choice | j/k between comments; would be written afresh |
 | [#435](https://github.com/redlib-org/redlib/pull/435) | dev container image | not needed | no dev container |
 | [#454](https://github.com/redlib-org/redlib/pull/454) | keep settings when moving to another instance | not needed | one instance |
-| [#460](https://github.com/redlib-org/redlib/pull/460) | strip tracking parameters from links | owner's choice | needs the `clearurls` crate or a short list of our own |
+| [#460](https://github.com/redlib-org/redlib/pull/460) | strip tracking parameters from links | **taken** | 2026-12-26, written afresh in `tracking.rs`: always on, a short list instead of the `clearurls` crate |
 | [#476](https://github.com/redlib-org/redlib/pull/476) | brotli 8 | not needed | no fix in it for this fork |
 | [#486](https://github.com/redlib-org/redlib/pull/486) | README | not needed | own README |
 | [#492](https://github.com/redlib-org/redlib/pull/492) | nix | not needed | nix files removed |

@@ -1,6 +1,7 @@
 //! Rewrites Reddit URLs onto this instance's routes (`format_url`), and Reddit's body HTML:
 //! links, previews and emoji (`rewrite_urls`), `- ` bullet lines.
 
+use crate::tracking::strip_tracking;
 use regex::Regex;
 use std::sync::LazyLock;
 use url::Url;
@@ -72,7 +73,7 @@ pub fn format_url(url: &str) -> String {
 				"external-preview.redd.it" => capture(&REGEX_URL_EXTERNAL_PREVIEW, "/preview/external-pre/", 1),
 				"styles.redditmedia.com" => capture(&REGEX_URL_STYLES, "/style/", 1),
 				"www.redditstatic.com" => capture(&REGEX_URL_STATIC_MEDIA, "/static/", 1),
-				_ => url.to_string(),
+				_ => strip_tracking(url),
 			}
 		})
 	}
@@ -104,7 +105,9 @@ static REDDIT_EMOJI_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"http
 static REDLIB_PREVIEW_LINK_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"/(img|preview/)(pre|external-pre)?/(.*?)>"#).unwrap());
 static REDLIB_PREVIEW_TEXT_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r">(.*?)</a>").unwrap());
 
-/// Rewrite Reddit links to Redlib in body of text
+static OUTGOING_LINK_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"href="(https?://[^"?]*\?[^"]*)""#).unwrap());
+
+/// Rewrite Reddit links to Redlib in body of text, and take the tracking out of the others
 pub fn rewrite_urls(input_text: &str) -> String {
 	let mut text1 =
 		// Rewrite Reddit links to Redlib
@@ -116,6 +119,11 @@ pub fn rewrite_urls(input_text: &str) -> String {
 
 	// Remove (html-encoded) "\" from URLs.
 	text1 = text1.replace("%5C", "").replace("\\_", "_");
+
+	// After the backslashes: some posts write `utm\_source`.
+	text1 = OUTGOING_LINK_REGEX
+		.replace_all(&text1, |link: &regex::Captures<'_>| format!("href=\"{}\"", strip_tracking(&link[1])))
+		.to_string();
 
 	// Rewrite external media previews to Redlib
 	loop {
@@ -184,6 +192,21 @@ mod tests {
 			),
 			"e.g. &lt;a href=\"/r/linux_gaming/comments/ql9j15/anyone_else_confused_with_linus_linux_issues/\"&gt;https://www.reddit.com/r/linux_gaming/comments/ql9j15/anyone_else_confused_with_linus_linux_issues/&lt;/a&gt;"
 		);
+	}
+
+	#[test]
+	fn outgoing_links_lose_their_tracking_and_keep_their_text() {
+		assert_eq!(
+			rewrite_urls(r#"<p><a href="https://a.com/?utm_source=x&amp;id=1">https://a.com/?utm_source=x&amp;id=1</a> <a href="https://b.com/?fbclid=2" title="t">b</a></p>"#),
+			r#"<p><a href="https://a.com/?id=1">https://a.com/?utm_source=x&amp;id=1</a> <a href="https://b.com/" title="t">b</a></p>"#
+		);
+		for escaped in [r"utm\_source", "utm%5C_source"] {
+			assert_eq!(
+				rewrite_urls(&format!(r#"<a href="https://a.com/?{escaped}=x&amp;id=1">a</a>"#)),
+				r#"<a href="https://a.com/?id=1">a</a>"#
+			);
+		}
+		assert_eq!(format_url("https://a.com/post?id=1&utm_campaign=y"), "https://a.com/post?id=1");
 	}
 
 	/// Upstream 42c5d6f. The old loop wrote the first link over every other one, and never returned when

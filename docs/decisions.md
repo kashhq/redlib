@@ -378,3 +378,8 @@ Consequence: supersedes the hard-fork wording of 2026-10-13. A new deliberate di
 Why: the first review skipped `6aef54e` as cosmetic, and the log named only the notable skips, so nobody could check it. It fixed an endless loop: a post or comment linking to `xredditstatic.com` hung `rewrite_urls`.
 Decision: `docs/upstream.md` has one row per upstream commit since the fork point and per open PR (23 and 47 on this date). `make upstream-review` lists only what is newer than the two marks.
 Consequence: read the code a commit replaces before calling it cosmetic. Rewriters replace in one pass, never "until no match is left". Lazy thumbnails (#539) were measured and dropped: no fewer requests.
+
+## 2026-12-26 — Tracking parameters are removed from outgoing links
+Why: links on Reddit carry campaign and click ids (`utm_*`, `fbclid`, YouTube's `si`) that tell the site where the reader came from. Upstream PR #460 does it with the `clearurls` crate behind a setting.
+Decision: `tracking.rs`, a short list of names matched exactly, always on, no crate and no setting. Applied in `format_url` (link posts) and `rewrite_urls` (every body). A link's visible text stays as its author wrote it.
+Consequence: a name goes on the general list only if no page needs it; names other sites use for real things (`s`, `t`, `si`) are listed per site.
