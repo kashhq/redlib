@@ -342,3 +342,9 @@ Why: parsed JSON holds about 4x its text (measured), so the 100-entry JSON cache
 Decision: `BoundedCache` (a budget in bytes, least recently used out first, expired entries freed on every insert) under `SwrCache` and the compression cache: 64, 8 and 16 MB. `json_weight` estimates a document's heap. `CommentContext` takes the page's `Preferences`, a `Comment` keeps only the two settings its template reads, and the comment tree is borrowed instead of copied at each level.
 Rejected: caching compressed JSON (about 10x smaller, but every hit parses again) until the budget proves too small.
 Consequence: a new cache of variable-size values goes on `BoundedCache`, not on an entry count. An idle instance keeps its last entries until the next insert, within budget.
+
+## 2026-12-26 — mimalloc measured and rejected; musl's allocator stays
+Why: the image is static musl, whose allocator is slow, and rendering a 200-comment thread makes over 80,000 allocations. Measured on the arm64 image under a 256 MB limit, re-rendering three such threads without pause for 25 to 35 s.
+Measured: one reader, median render 10.1 ms on musl against 7.3 on mimalloc 0.1.52 (v3.3.2), memory afterwards 46 MiB against 132. Eight readers, 145 ms against 14, and 39 MiB against 252, which touched the limit. It was not given back after 11 s idle; `MIMALLOC_PURGE_DELAY=0` and `MIMALLOC_ALLOW_THP=0` still touched the limit with eight.
+Decision: keep musl's allocator. The large gain is lock contention between concurrent renders, which a single-user instance does not have; 3 ms a render is not worth nearly three times the memory.
+Consequence: look again only if several people read at once, and measure memory in the built image, not only speed in a microbenchmark. mimalloc v2 and jemalloc are untested. A cold page waits on Reddit (200 to 230 ms for the comments), which no allocator changes.
