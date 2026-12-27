@@ -205,6 +205,7 @@ pub async fn item(req: Request<Body>) -> Result<Response<Body>, String> {
 		sort: &thread.sort,
 		prefs: &prefs,
 		new_since: db::new_since(&post.id),
+		saved: &db::saved_ids(),
 	};
 	let comments = match (&thread.comments, query.as_str()) {
 		(None, _) => Vec::new(),
@@ -282,7 +283,15 @@ pub async fn saved(req: Request<Body>) -> Result<Response<Body>, String> {
 	}))
 }
 
-/// Save a post. Expects form-encoded post_id, title, subreddit, url, redirect.
+/// Back to the page the plain form names, or an empty 204 for `static/save.js`, which names none.
+fn saved_response(form: &HashMap<String, String>) -> Response<Body> {
+	form
+		.get("redirect")
+		.map_or_else(|| Response::builder().status(204).body(Body::empty()).unwrap_or_default(), |target| redirect(target))
+}
+
+/// Save a post or comment. Expects form-encoded post_id, title, subreddit, url, and `redirect`
+/// (see `saved_response`).
 pub async fn save(req: Request<Body>) -> Result<Response<Body>, String> {
 	let body = hyper::body::to_bytes(req.into_body()).await.map_err(|e| e.to_string())?;
 	let form: HashMap<String, String> = url::form_urlencoded::parse(&body).into_owned().collect();
@@ -291,14 +300,13 @@ pub async fn save(req: Request<Body>) -> Result<Response<Body>, String> {
 	let title = form.get("title").cloned().unwrap_or_default();
 	let subreddit = form.get("subreddit").cloned().unwrap_or_default();
 	let url = form.get("url").cloned().unwrap_or_default();
-	let redirect_url = form.get("redirect").cloned().unwrap_or_else(|| "/saved".to_string());
 
 	if !post_id.is_empty() {
 		db::save_item(&post_id, &title, &subreddit, &url);
 		forget_rendered_posts();
 	}
 
-	Ok(redirect(&redirect_url))
+	Ok(saved_response(&form))
 }
 
 /// Unsave a post. Expects form-encoded post_id, redirect.
@@ -307,14 +315,13 @@ pub async fn unsave(req: Request<Body>) -> Result<Response<Body>, String> {
 	let form: HashMap<String, String> = url::form_urlencoded::parse(&body).into_owned().collect();
 
 	let post_id = form.get("post_id").cloned().unwrap_or_default();
-	let redirect_url = form.get("redirect").cloned().unwrap_or_else(|| "/saved".to_string());
 
 	if !post_id.is_empty() {
 		db::unsave_item(&post_id);
 		forget_rendered_posts();
 	}
 
-	Ok(redirect(&redirect_url))
+	Ok(saved_response(&form))
 }
 
 #[cfg(test)]
@@ -344,6 +351,17 @@ mod tests {
 			unsave(post("/unsave")).await.unwrap();
 			assert!(!db::is_saved("abc") && !rendered());
 		});
+	}
+
+	#[test]
+	fn saving_answers_a_script_without_a_page() {
+		let form = |fields: &[(&str, &str)]| fields.iter().map(|(name, value)| ((*name).to_string(), (*value).to_string())).collect();
+		let plain = saved_response(&form(&[("post_id", "abc"), ("redirect", "/r/rust/comments/p/t/#abc")]));
+		assert_eq!(
+			(plain.status().as_u16(), &plain.headers()["location"]),
+			(302, &"/r/rust/comments/p/t/#abc".parse().unwrap())
+		);
+		assert_eq!(saved_response(&form(&[("post_id", "abc")])).status(), 204);
 	}
 
 	#[test]

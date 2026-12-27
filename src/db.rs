@@ -1,6 +1,6 @@
 use log::{error, info};
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 
 /// How long a visit is remembered.
@@ -99,6 +99,14 @@ pub fn unsave_item(post_id: &str) {
 /// Check if a post is saved.
 pub fn is_saved(post_id: &str) -> bool {
 	DB.lock().unwrap().is_saved(post_id)
+}
+
+/// Ids of every saved post and comment, for marking a thread's comments in one query.
+pub fn saved_ids() -> HashSet<String> {
+	DB.lock().unwrap().saved_ids().unwrap_or_else(|e| {
+		error!("Failed to read saved ids: {e}");
+		HashSet::new()
+	})
 }
 
 /// A saved item returned from the database.
@@ -222,6 +230,10 @@ impl Store {
 
 	fn is_saved(&self, post_id: &str) -> bool {
 		self.conn.query_row("SELECT 1 FROM saved_items WHERE post_id = ?1", params![post_id], |_| Ok(())).is_ok()
+	}
+
+	fn saved_ids(&self) -> rusqlite::Result<HashSet<String>> {
+		self.conn.prepare_cached("SELECT post_id FROM saved_items")?.query_map([], |row| row.get(0))?.collect()
 	}
 
 	/// Groups ordered by subreddit, items within a group newest first.
@@ -423,6 +435,7 @@ mod tests {
 		assert!(!store.is_saved("p1"));
 		store.save_item("p1", "Title", "rust", "/r/rust/comments/p1", NOW).unwrap();
 		assert!(store.is_saved("p1"));
+		assert_eq!(store.saved_ids().unwrap(), HashSet::from(["p1".to_string()]));
 		store.unsave_item("p1").unwrap();
 		assert!(!store.is_saved("p1"));
 		store.unsave_item("p1").unwrap();

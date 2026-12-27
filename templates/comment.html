@@ -43,14 +43,12 @@
 				<a href="{{ post_link }}{{ parent_id }}/?context=3#{{ parent_id }}">parent</a>
 				{% endif %}
 				<!-- Last, away from the [−] toggle: a missed tap there must not save -->
-				<form class="save_inline_comment" method="POST" action="/save">
-					<input type="hidden" name="post_id" value="{{ id }}">
-					<input type="hidden" name="title" value="Comment by u/{{ author.name }}">
-					<input type="hidden" name="subreddit" value="">
-					<input type="hidden" name="url" value="{{ post_link }}{{ id }}/?context=3#{{ id }}">
-					<input type="hidden" name="redirect" value="{{ post_link }}#{{ id }}">
-					<button type="submit">save</button>
-				</form>
+				<span class="save_inline_comment">
+					{% let title = ["Comment by u/", author.name.as_str()].concat() %}
+					{% let link = [post_link.as_str(), id.as_str(), "/?context=3#", id.as_str()].concat() %}
+					{% let here = [post_link.as_str(), "#", id.as_str()].concat() %}
+					{% call utils::save_form(id, title, "", link, here, is_saved) %}
+				</span>
 			</span>
 			{% if replies.len() > 0 %}
 			<!-- CSS shows the count only while collapsed -->
