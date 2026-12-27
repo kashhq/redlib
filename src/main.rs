@@ -281,12 +281,8 @@ async fn main() {
 
 	app.at("/r/:sub/search").get(|r| search::find(r).boxed());
 
-	app
-		.at("/r/:sub/w")
-		.get(|r| async move { Ok(redirect(&format!("/r/{}/wiki", r.param("sub").unwrap_or_default()))) }.boxed());
-	app
-		.at("/r/:sub/w/*page")
-		.get(|r| async move { Ok(redirect(&format!("/r/{}/wiki/{}", r.param("sub").unwrap_or_default(), r.param("wiki").unwrap_or_default()))) }.boxed());
+	app.at("/r/:sub/w").get(|r| subreddit::wiki_shortcut(r).boxed());
+	app.at("/r/:sub/w/*page").get(|r| subreddit::wiki_shortcut(r).boxed());
 	app.at("/r/:sub/wiki").get(|r| subreddit::wiki(r).boxed());
 	app.at("/r/:sub/wiki/*page").get(|r| subreddit::wiki(r).boxed());
 
@@ -298,10 +294,8 @@ async fn main() {
 	app.at("/").get(|r| subreddit::community(r).boxed());
 
 	// View Reddit wiki
-	app.at("/w").get(|_| async { Ok(redirect("/wiki")) }.boxed());
-	app
-		.at("/w/*page")
-		.get(|r| async move { Ok(redirect(&format!("/wiki/{}", r.param("page").unwrap_or_default()))) }.boxed());
+	app.at("/w").get(|r| subreddit::wiki_shortcut(r).boxed());
+	app.at("/w/*page").get(|r| subreddit::wiki_shortcut(r).boxed());
 	app.at("/wiki").get(|r| subreddit::wiki(r).boxed());
 	app.at("/wiki/*page").get(|r| subreddit::wiki(r).boxed());
 

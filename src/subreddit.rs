@@ -378,6 +378,13 @@ pub async fn subscriptions_filters(req: Request<Body>) -> Result<Response<Body>,
 	Ok(response)
 }
 
+/// `/w` and `/w/<page>`, site-wide or under `/r/<sub>`: Reddit's short form of the wiki's address.
+pub async fn wiki_shortcut(req: Request<Body>) -> Result<Response<Body>, String> {
+	let sub = req.param("sub").map(|sub| format!("/r/{sub}")).unwrap_or_default();
+	let page = req.param("page").map(|page| format!("/{page}")).unwrap_or_default();
+	Ok(redirect(&format!("{sub}/wiki{page}")))
+}
+
 pub async fn wiki(req: Request<Body>) -> Result<Response<Body>, String> {
 	let sub = req.param("sub").unwrap_or_else(|| "reddit.com".to_string());
 	let quarantined = can_access_quarantine(&req, &sub);
@@ -473,6 +480,27 @@ pub async fn subreddit(sub: &str, quarantined: bool) -> Result<Subreddit, String
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[tokio::test]
+	async fn wiki_shortcuts_keep_the_subreddit_and_the_page() {
+		// The patterns of the four routes in main.rs.
+		let mut routes = route_recognizer::Router::new();
+		for route in ["/w", "/w/*page", "/r/:sub/w", "/r/:sub/w/*page"] {
+			routes.add(route, ());
+		}
+		for (link, target) in [
+			("/w", "/wiki"),
+			("/w/faq", "/wiki/faq"),
+			("/r/rust/w", "/r/rust/wiki"),
+			("/r/rust/w/faq", "/r/rust/wiki/faq"),
+			("/r/rust/w/guides/start", "/r/rust/wiki/guides/start"),
+		] {
+			let mut req = Request::builder().uri(link).body(Body::empty()).unwrap();
+			req.set_params(routes.recognize(link).unwrap().params().clone());
+			let res = wiki_shortcut(req).await.unwrap();
+			assert_eq!((res.status().as_u16(), res.headers()["location"].to_str().unwrap()), (302, target), "{link}");
+		}
+	}
 	use serde_json::json;
 	use std::sync::Mutex;
 
