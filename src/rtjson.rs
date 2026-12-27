@@ -33,7 +33,12 @@ fn element(node: &Value, media: &Value) -> String {
 	let children = || render(&node["c"], media);
 	match node["e"].as_str().unwrap_or_default() {
 		"par" if is_figure(node) => children(),
-		"par" => format!("<p>{}</p>", children()),
+		"par" => match children() {
+			// Reddit's editor pads posts with paragraphs of one zero-width space, which its own pages
+			// do not show (upstream PR #413).
+			text if text.contains('\u{200b}') && text.trim_matches(|c: char| c == '\u{200b}' || c.is_whitespace()).is_empty() => String::new(),
+			text => format!("<p>{text}</p>"),
+		},
 		"text" => formatted(node),
 		"br" => "<br>".to_string(),
 		"hr" => "<hr>".to_string(),
@@ -195,6 +200,13 @@ mod tests {
 				r#"<span class="md-spoiler-text">s</span></p>"#,
 			)
 		);
+	}
+
+	#[test]
+	fn a_paragraph_of_only_zero_width_spaces_is_dropped() {
+		let par = |text: &str| json!({ "e": "par", "c": [{ "e": "text", "t": text }] });
+		let doc = json!([par("a"), par("\u{200b}"), par("\u{200b}b")]);
+		assert_eq!(render(&doc, &Value::Null), "<p>a</p><p>\u{200b}b</p>");
 	}
 
 	#[test]

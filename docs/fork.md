@@ -34,10 +34,13 @@ Not a hard fork (owner, 2026-12-26; it was called one from 2026-10-13).
 - **Open PRs are reviewed too: `.upstream-pr-rev`**, the UTC time of the last review of upstream's open PRs. Upstream merges slowly, so fixes wait in open PRs for months (the CMAF video and share-link fixes, and both thread-comment fixes, in 2026-10); reviewing commits alone missed every one. A PR updated after its review (new commits) is listed again.
 - **Cadence: as commits come**, at least monthly, and whenever Reddit breaks something upstream also hits. `make upstream-review` adds the `upstream` remote if missing, fetches, and lists every commit after `.upstream-rev`, oldest first, with its diffstat, then every open upstream PR updated after `.upstream-pr-rev` (needs an authenticated `gh`). When Reddit breaks something, check the open PRs and other frontends before concluding it cannot be fixed: the GraphQL comments route existed in an open PR while this fork was steering toward a logged-in session relay.
 - **Take by default**: fixes, Reddit API/OAuth changes (new app releases go in `app_install.rs`'s `RELEASES`), and features that fit. **Skip** only what undoes a difference in the table above (layout, themes, CI and deployment recipes, removed features) or whose code this fork no longer has, and say why in the log. `git cherry-pick -x <sha>` when it applies; otherwise port by hand and cite the upstream sha in the code comment and the commit.
+- **One verdict each: [`upstream.md`](upstream.md)** lists every upstream commit since the fork point and every open PR, with what was decided and why. A review adds rows for the new ones only.
 - **One PR per review**: the ports, `.upstream-rev` moved to the reviewed head and `.upstream-pr-rev` to the review time (the script prints both commands), and an entry below listing what was ported and why the notable skips were skipped.
 - A clean rebase onto upstream is not an option: on 2026-10-24, 20 of 21 upstream commits conflicted when picked onto `main` (the fork had 104 commits over 247 files by then).
 
 ### Reviews
+
+The notes up to 2026-11-19; later verdicts are in [`upstream.md`](upstream.md).
 
 - **2026-10-24, `a4d36e9..ba116c1`** (21 commits, up to upstream v0.40.0), in v0.42.7.
   - Ported: `654e6e3` (#562: `/settings/update` expired every subscription and filter, which the HLS and NSFW-gate links call; fixed in `settings::set_cookies_method`, since this fork's `cookie_chain` refactor had kept the bug) and `bc8c9ec` (the rate-limit `fetch_sub` wrapped a u16 at 0; now `TokenManager::consume_request`).

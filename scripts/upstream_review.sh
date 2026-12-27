@@ -4,8 +4,8 @@
 #   2. the open upstream PRs updated after the UTC time in .upstream-pr-rev. Fixes wait in
 #      open PRs for months (both thread-comment fixes did, 2026-10), so commits alone miss them;
 #      a PR that gets new commits after its review is listed again.
-# Deciding each one (port or skip) and moving both marks is a PR; the policy and the record of
-# picks live in docs/fork.md "Upstream sync". The PR list needs an authenticated gh.
+# Deciding each one (port or skip), its row in docs/upstream.md and moving both marks is a PR; the
+# policy lives in docs/fork.md "Upstream sync". The PR list needs an authenticated gh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -25,5 +25,5 @@ prs=$(gh pr list -R "$repo" --state open --limit 200 --search "updated:>$prs_sin
 echo "upstream-review: $(grep -c . <<<"$prs" || true) open PR(s) updated after $prs_since"
 [ -z "$prs" ] || echo "$prs"
 
-echo "upstream-review: after deciding each, record both marks:"
+echo "upstream-review: after deciding each, add its row to docs/upstream.md and record both marks:"
 echo "  git rev-parse upstream/main > .upstream-rev && date -u +%Y-%m-%dT%H:%M:%SZ > .upstream-pr-rev"
