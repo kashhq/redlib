@@ -14,7 +14,7 @@
 			{% else %}
 				<span class="comment_author {{ author.distinguished }}">u/[deleted]</span>
 			{% endif %}
-			{% if prefs.hide_score != "on" %}
+			{% if !hide_score %}
 			<span class="comment_score_inline" title="{{ score.1 }}">{{ score.0 }}</span>
 			{% endif %}
 			<a href="{{ post_link }}{{ id }}/?context=3#{{ id }}" class="created" title="{{ created }}">{{ rel_time }}</a>
@@ -23,7 +23,7 @@
 			{% if author.flair.flair_parts.len() > 0 %}
 				<small class="author_flair">{% call utils::render_flair(author.flair.flair_parts) %}</small>
 			{% endif %}
-			{% if !awards.is_empty() && prefs.hide_awards != "on" %}
+			{% if !awards.is_empty() && !hide_awards %}
 			<span class="dot">&bull;</span>
 			{% for award in awards.clone() %}
 			<span class="award" title="{{ award.name }}">

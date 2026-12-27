@@ -6,7 +6,6 @@ use crate::model::{Author, Awards, Comment, Flair, FlairPart};
 use crate::preferences::Preferences;
 use crate::rewrite::rewrite_emotes;
 use crate::utils::{format_num, time, val};
-use hyper::{Body, Request};
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -18,7 +17,8 @@ pub struct CommentContext<'a> {
 	pub filters: &'a HashSet<String>,
 	/// The page's comment sort, carried into "more" links so the next page keeps it.
 	pub sort: &'a str,
-	pub req: &'a Request<Body>,
+	/// Read once per page: building it parses every cookie, too slow to repeat for each comment.
+	pub prefs: &'a Preferences,
 	/// The reader's previous visit (`db::new_since`): later comments are marked new.
 	pub new_since: Option<i64>,
 }
@@ -28,13 +28,13 @@ pub fn count_new(comments: &[Comment]) -> usize {
 	comments.iter().map(|comment| usize::from(comment.is_new) + count_new(&comment.replies)).sum()
 }
 
-pub fn parse_comments(json: &Value, ctx: &CommentContext) -> Vec<Comment> {
-	// Parse the comment JSON into a Vector of Comments
-	let comments = json["data"]["children"].as_array().map_or(Vec::new(), std::borrow::ToOwned::to_owned);
+/// A Listing's items, borrowed: a copy here would copy every reply again at each level above it.
+fn children(listing: &Value) -> impl Iterator<Item = &Value> {
+	listing["data"]["children"].as_array().into_iter().flatten()
+}
 
-	// For each comment, retrieve the values to build a Comment object
-	comments
-		.into_iter()
+pub fn parse_comments(json: &Value, ctx: &CommentContext) -> Vec<Comment> {
+	children(json)
 		.map(|comment| {
 			let data = &comment["data"];
 			let replies: Vec<Comment> = if data["replies"].is_object() {
@@ -42,17 +42,16 @@ pub fn parse_comments(json: &Value, ctx: &CommentContext) -> Vec<Comment> {
 			} else {
 				Vec::new()
 			};
-			build_comment(&comment, replies, ctx)
+			build_comment(comment, replies, ctx)
 		})
 		.collect()
 }
 
 /// The comments whose body contains `query`, flattened.
 pub fn query_comments(json: &Value, query: &str, ctx: &CommentContext) -> Vec<Comment> {
-	let comments = json["data"]["children"].as_array().map_or(Vec::new(), std::borrow::ToOwned::to_owned);
 	let mut results = Vec::new();
 
-	for comment in comments {
+	for comment in children(json) {
 		let data = &comment["data"];
 
 		// If this comment contains replies, handle those too
@@ -60,7 +59,7 @@ pub fn query_comments(json: &Value, query: &str, ctx: &CommentContext) -> Vec<Co
 			results.append(&mut query_comments(&data["replies"], query, ctx));
 		}
 
-		let c = build_comment(&comment, Vec::new(), ctx);
+		let c = build_comment(comment, Vec::new(), ctx);
 		if c.body.to_lowercase().contains(&query.to_lowercase()) {
 			results.push(c);
 		}
@@ -154,7 +153,8 @@ fn build_comment(comment: &Value, replies: Vec<Comment>, ctx: &CommentContext) -
 		is_new,
 		more_count,
 		more_href,
-		prefs: Preferences::new(ctx.req),
+		hide_score: ctx.prefs.hide_score == "on",
+		hide_awards: ctx.prefs.hide_awards == "on",
 	}
 }
 
@@ -171,11 +171,12 @@ fn more_href(kind: &str, id: &str, parent_id: &str, ctx: &CommentContext) -> Str
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use askama::Template;
 	use serde_json::json;
 
 	#[test]
 	fn comments_after_the_previous_visit_are_new() {
-		let req = Request::builder().uri("/r/rust/comments/p/t/").body(Body::empty()).unwrap();
+		let prefs = Preferences::default();
 		let filters = HashSet::from(["u_muted".to_string()]);
 		let comment = |id: &str, author: &str, at: f64, replies: Value| json!({"kind": "t1", "data": {"id": id, "author": author, "created_utc": at, "parent_id": "t3_p", "replies": {"data": {"children": replies}}}});
 		let more = json!({"kind": "more", "data": {"id": "c", "count": 4, "parent_id": "t1_old", "created_utc": 300.0}});
@@ -191,7 +192,7 @@ mod tests {
 				highlighted_comment: "",
 				filters: &filters,
 				sort: "new",
-				req: &req,
+				prefs: &prefs,
 				new_since,
 			};
 			let comments = parse_comments(&listing, &ctx);
@@ -202,8 +203,40 @@ mod tests {
 	}
 
 	#[test]
+	fn hidden_scores_and_awards_are_hidden_on_replies_too() {
+		let filters = HashSet::new();
+		let comment = |id: &str, replies: Value| {
+			json!({"kind": "t1", "data": {"id": id, "author": "x", "score": 7, "parent_id": "t3_p", "replies": replies,
+				"all_awardings": [{"name": "Gold", "count": 1, "resized_icons": [{"url": ""}, {"url": ""}, {"url": ""}, {"url": ""}]}]}})
+		};
+		let listing = json!({"data": {"children": [comment("a", json!({"data": {"children": [comment("b", json!(""))]}}))]}});
+		// How many scores and awards the page shows, for one comment and its reply
+		let shown = |setting: &str| {
+			let prefs = Preferences {
+				hide_score: setting.to_string(),
+				hide_awards: setting.to_string(),
+				..Preferences::default()
+			};
+			let ctx = CommentContext {
+				post_link: "/r/rust/comments/p/t/",
+				post_author: "op",
+				highlighted_comment: "",
+				filters: &filters,
+				sort: "new",
+				prefs: &prefs,
+				new_since: None,
+			};
+			let html = parse_comments(&listing, &ctx)[0].render().unwrap();
+			(html.matches("comment_score_inline").count(), html.matches("class=\"award\"").count())
+		};
+		assert_eq!(shown("on"), (0, 0));
+		assert_eq!(shown("off"), (2, 2));
+		assert_eq!(shown(""), (2, 2), "shown by default");
+	}
+
+	#[test]
 	fn more_placeholders_link_to_their_cursor_in_the_page_sort() {
-		let req = Request::builder().uri("/r/rust/comments/p/t/").body(Body::empty()).unwrap();
+		let prefs = Preferences::default();
 		let filters = HashSet::new();
 		let ctx = CommentContext {
 			post_link: "/r/rust/comments/p/t/",
@@ -211,7 +244,7 @@ mod tests {
 			highlighted_comment: "",
 			filters: &filters,
 			sort: "new",
-			req: &req,
+			prefs: &prefs,
 			new_since: None,
 		};
 		let listing = json!({"data": {"children": [{"kind": "t1", "data": {

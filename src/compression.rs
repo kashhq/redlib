@@ -10,8 +10,11 @@ use std::{
 	fmt::Display,
 	io,
 	str::{from_utf8, Split},
+	sync::{LazyLock, Mutex},
+	time::Duration,
 };
 
+use crate::bounded_cache::BoundedCache;
 use crate::dbg_msg;
 
 /// Compressors for the response Body, in ascending order of preference.
@@ -300,7 +303,7 @@ pub(crate) async fn compress_response(req_headers: &HeaderMap<header::HeaderValu
 	};
 
 	// Compress!
-	match compress_body(compressor, body_bytes) {
+	match compress_cached(compressor, body_bytes) {
 		Ok(compressed) => {
 			// We get here iff the compression was successful. Replace the body
 			// with the compressed payload, and add the appropriate
@@ -319,20 +322,31 @@ pub(crate) async fn compress_response(req_headers: &HeaderMap<header::HeaderValu
 	Ok(())
 }
 
-/// Compresses a `Vec<u8>` given a [`CompressionType`].
-///
-/// This is a helper function for [`compress_response`] and should not be
-/// called directly.
+type Uncompressed = (CompressionType, Vec<u8>);
 
-// I've chosen a TTL of 600 (== 10 minutes) since compression is
-// computationally expensive and we don't want to be doing it often. This is
-// larger than the JSON cache's fresh window (client::cached_json), but that's okay, because if it
-// returns a new serde_json::Value, body_bytes changes, so this function will
-// execute again.
-#[cached(size = 100, time = 600, result = true)]
-fn compress_body(compressor: CompressionType, body_bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+/// Compressed bodies by what they compress, so a changed page is a new key and never served stale.
+/// The key is the whole body, hence the budget in bytes: a page costs its HTML plus the compressed copy.
+static COMPRESSED: LazyLock<Mutex<BoundedCache<Uncompressed, Vec<u8>>>> = LazyLock::new(|| {
+	Mutex::new(BoundedCache::new(16 * 1024 * 1024, Duration::from_secs(600), |(_, body), compressed| {
+		body.capacity() + compressed.capacity()
+	}))
+});
+
+/// [`compress_body`] through the cache above. The lock is not held while compressing.
+fn compress_cached(compressor: CompressionType, body: Vec<u8>) -> Result<Vec<u8>, String> {
+	let key = (compressor, body);
+	if let Some((_, compressed)) = COMPRESSED.lock().unwrap().get(&key) {
+		return Ok(compressed.clone());
+	}
+	let compressed = compress_body(compressor, &key.1)?;
+	COMPRESSED.lock().unwrap().insert(key, compressed.clone());
+	Ok(compressed)
+}
+
+/// Compresses `body` given a [`CompressionType`]. Used by [`compress_cached`].
+fn compress_body(compressor: CompressionType, body: &[u8]) -> Result<Vec<u8>, String> {
 	// io::Cursor implements io::Read, required for our encoders.
-	let mut reader = io::Cursor::new(body_bytes);
+	let mut reader = io::Cursor::new(body);
 
 	let compressed: Vec<u8> = match compressor {
 		CompressionType::Gzip => {

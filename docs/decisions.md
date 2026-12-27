@@ -336,3 +336,9 @@ Why: Reddit retired r/all in its app: AllFeedSdui still runs but answers with no
 Decision: SearchPosts with `self:yes OR self:no`, which every post matches, through the multireddit path. Checked live: top of the day is r/popular's order plus higher-scored posts r/popular leaves out.
 Rejected: old.reddit.com/r/all, as Amqx/reddit-gql now does (it needs a logged-in session cookie).
 Consequence: one request instead of two and 25 posts on page one instead of 9. No NSFW posts; rising and controversial read as hot, as in a multireddit.
+
+## 2026-12-26 — Caches are bounded in bytes; comments read the preferences once per page
+Why: parsed JSON holds about 4x its text (measured), so the 100-entry JSON cache could reach about 390 MB of 1 MB comment pages, over the deployment's 256 MB limit, and expired entries stayed until asked for again. The compression cache kept 100 whole pages as keys. Every comment built its own `Preferences`, parsing all cookies 20+ times: half the CPU of rendering a 200-comment thread.
+Decision: `BoundedCache` (a budget in bytes, least recently used out first, expired entries freed on every insert) under `SwrCache` and the compression cache: 64, 8 and 16 MB. `json_weight` estimates a document's heap. `CommentContext` takes the page's `Preferences`, a `Comment` keeps only the two settings its template reads, and the comment tree is borrowed instead of copied at each level.
+Rejected: caching compressed JSON (about 10x smaller, but every hit parses again) until the budget proves too small.
+Consequence: a new cache of variable-size values goes on `BoundedCache`, not on an entry count. An idle instance keeps its last entries until the next insert, within budget.

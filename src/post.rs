@@ -193,13 +193,14 @@ pub async fn item(req: Request<Body>) -> Result<Response<Body>, String> {
 	let query = form.get("q").unwrap().clone().to_string();
 
 	let filters = get_filters(&req);
+	let prefs = Preferences::new(&req);
 	let ctx = CommentContext {
 		post_link: &post.permalink,
 		post_author: &post.author.name,
 		highlighted_comment,
 		filters: &filters,
 		sort: &thread.sort,
-		req: &req,
+		prefs: &prefs,
 		new_since: db::new_since(&post.id),
 	};
 	let comments = match (&thread.comments, query.as_str()) {
@@ -233,7 +234,7 @@ pub async fn item(req: Request<Body>) -> Result<Response<Body>, String> {
 		post,
 		url_without_query: url.clone().trim_end_matches(&format!("?q={query}&type=comment")).to_string(),
 		sort: thread.sort,
-		prefs: Preferences::new(&req),
+		prefs,
 		single_thread,
 		url: req_url,
 		comment_query: query,
