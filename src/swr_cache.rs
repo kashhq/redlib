@@ -1,5 +1,5 @@
+use crate::bounded_cache::BoundedCache;
 use crate::upstream_log;
-use cached::{Cached, SizedCache};
 use log::{debug, warn};
 use std::collections::HashMap;
 use std::fmt::Debug;
@@ -9,20 +9,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tokio::sync::watch::{self, error::SendError};
-use tokio::time::Instant;
 
 /// Stale-while-revalidate cache with one fetch per key at a time. A hit younger than `fresh` is
 /// served as-is; one older than that (up to `stale_max`) is served immediately while a background
 /// fetch replaces it, so a revisit within the window never waits. A miss waits for the key's fetch,
 /// starting it only when none is in flight: the prefetcher's warm and the click that follows it
-/// ask Reddit once. Only Ok results are cached; values are cloned on hit. The fetch function is the
+/// ask Reddit once. Only Ok results are cached, up to a budget in bytes; values are cloned on hit. The fetch function is the
 /// test seam: `client::cached_json()` passes the source router (`sources`) and `client::gql()`
 /// passes `fetch_gql` (live Reddit), the offline tests pass a fake. Ages use tokio's clock so tests
 /// can pause and advance it.
 pub(crate) struct SwrCache<K, V> {
 	fresh: Duration,
-	stale_max: Duration,
-	entries: Mutex<SizedCache<K, (Instant, V)>>,
+	/// Bounded in bytes; its ttl is `stale_max`.
+	entries: Mutex<BoundedCache<K, V>>,
 	/// The fetch in flight for each key. `invalidate` drops the key, so a fetch started before the
 	/// eviction finds its generation gone and is not cached. Lock order: `flights`, then `entries`.
 	flights: Mutex<HashMap<K, Flight<V>>>,
@@ -50,11 +49,11 @@ where
 	K: Hash + Eq + Clone + Debug + Send + 'static,
 	V: Clone + Send + Sync + 'static,
 {
-	pub(crate) fn new(size: usize, fresh: Duration, stale_max: Duration) -> Self {
+	/// Holds at most `budget` bytes, as `weigh` counts an entry's.
+	pub(crate) fn new(budget: usize, fresh: Duration, stale_max: Duration, weigh: fn(&K, &V) -> usize) -> Self {
 		Self {
 			fresh,
-			stale_max,
-			entries: Mutex::new(SizedCache::with_size(size)),
+			entries: Mutex::new(BoundedCache::new(budget, stale_max, weigh)),
 			flights: Mutex::new(HashMap::new()),
 			next_generation: AtomicU64::new(0),
 		}
@@ -67,7 +66,7 @@ where
 	pub(crate) fn invalidate(&self, key: &K) {
 		let mut flights = self.flights.lock().unwrap();
 		flights.remove(key);
-		self.entries.lock().unwrap().cache_remove(key);
+		self.entries.lock().unwrap().remove(key);
 	}
 
 	/// `&'static self` because the fetch runs in its own task and outlives the call: a reader who
@@ -81,7 +80,8 @@ where
 			// Held across the lookup, so a fetch cannot land between the miss and the join.
 			let mut flights = self.flights.lock().unwrap();
 			let in_flight = flights.get(&key).filter(|flight| flight.is_live()).map(|flight| flight.landing.clone());
-			match (self.lookup(&key), in_flight) {
+			let hit = self.entries.lock().unwrap().get(&key).map(|(age, value)| (age, value.clone()));
+			match (hit, in_flight) {
 				(Some((age, value)), in_flight) => {
 					if age > self.fresh && in_flight.is_none() {
 						debug!("Serving stale entry ({}s old) and refreshing: {key:?}", age.as_secs());
@@ -101,17 +101,6 @@ where
 			Err(_) => None,
 		};
 		landed.unwrap_or_else(|| Err("The request to Reddit did not finish".to_string()))
-	}
-
-	/// The age and value cached for `key`; past `stale_max` it is dropped and reads as a miss.
-	fn lookup(&self, key: &K) -> Option<(Duration, V)> {
-		let mut entries = self.entries.lock().unwrap();
-		let hit = entries.cache_get(key).map(|(fetched_at, value)| (fetched_at.elapsed(), value.clone()));
-		if hit.as_ref().is_some_and(|(age, _)| *age > self.stale_max) {
-			entries.cache_remove(key);
-			return None;
-		}
-		hit
 	}
 
 	/// Run `fetch` in its own task as `key`'s flight; returns where it lands.
@@ -149,7 +138,7 @@ where
 		}
 		flights.remove(key);
 		if let Ok(value) = result {
-			self.entries.lock().unwrap().cache_set(key.clone(), (Instant::now(), value.clone()));
+			self.entries.lock().unwrap().insert(key.clone(), value.clone());
 		}
 	}
 }
@@ -169,7 +158,7 @@ mod tests {
 
 	/// The cache's refresh task needs `&'static`; each test gets its own, leaked for the process.
 	fn cache() -> &'static SwrCache<&'static str, usize> {
-		Box::leak(Box::new(SwrCache::new(10, FRESH, STALE_MAX)))
+		Box::leak(Box::new(SwrCache::new(10, FRESH, STALE_MAX, |_, _| 1)))
 	}
 
 	/// A fetch that returns how many times it has been called (1, 2, ...).
@@ -381,7 +370,7 @@ mod tests {
 	#[tokio::test(start_paused = true)]
 	async fn swr_a_miss_keeps_its_cause_and_a_refresh_is_background() {
 		use crate::upstream_log::{current_cause, scope, Cause};
-		let cache: &'static SwrCache<&'static str, &'static str> = Box::leak(Box::new(SwrCache::new(10, FRESH, STALE_MAX)));
+		let cache: &'static SwrCache<&'static str, &'static str> = Box::leak(Box::new(SwrCache::new(10, FRESH, STALE_MAX, |_, _| 1)));
 		let cause = |_| async { Ok(current_cause()) }.boxed();
 		assert_eq!(scope(Cause::Page, cache.get("k", cause)).await, Ok("page"));
 		tokio::time::advance(FRESH + Duration::from_secs(1)).await;

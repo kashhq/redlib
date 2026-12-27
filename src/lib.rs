@@ -1,5 +1,6 @@
 pub mod app_install;
 pub mod app_wire;
+pub mod bounded_cache;
 pub mod breaker;
 pub mod client;
 pub mod comments;
@@ -15,6 +16,7 @@ pub mod gql_plan;
 pub mod gql_posts;
 pub mod gql_users;
 pub mod instance_info;
+pub mod json_weight;
 pub mod media;
 pub mod media_proxy;
 pub mod model;

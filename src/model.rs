@@ -6,7 +6,6 @@
 use crate::client::distrust_listing;
 use crate::config::get_setting;
 use crate::media::{GalleryMedia, Media};
-use crate::preferences::Preferences;
 use crate::rewrite::{format_url, rewrite_urls};
 use crate::sources::json;
 use crate::utils::{format_num, time, to_absolute_url, val};
@@ -325,7 +324,9 @@ pub struct Comment {
 	/// Where a "more" placeholder links (`comments::build_comment`): its GraphQL cursor when it
 	/// has one, else the parent comment's page.
 	pub more_href: String,
-	pub prefs: Preferences,
+	/// The reader's `hide_score` and `hide_awards` settings.
+	pub hide_score: bool,
+	pub hide_awards: bool,
 }
 
 #[derive(Default, Clone, Serialize)]

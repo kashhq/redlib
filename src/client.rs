@@ -1,6 +1,7 @@
 use crate::app_wire::{self, Ctx};
 use crate::breaker::{clock, unix_now, Breaker};
 use crate::dbg_msg;
+use crate::json_weight::heap_bytes;
 use crate::oauth::{force_refresh_token, oauth_client, oauth_session, refresh_blocked_token};
 use crate::reddit_response::{interpret_response, TokenAction};
 use crate::rewrite::format_url;
@@ -205,19 +206,27 @@ fn request(method: &'static Method, path: String, redirect: bool, quarantine: bo
 	.boxed()
 }
 
-// Reddit JSON cache: fresh 30s, then stale-while-revalidate up to 5 minutes. Worst case ~100
-// GraphQL comment pages (~1MB each) resident for 5 minutes.
+// Reddit JSON cache: fresh 30s, then stale-while-revalidate up to 5 minutes. A parsed document
+// takes about four times its text (a 1 MB comment page, 4 MB), so the caches are bounded in bytes:
+// 100 of those would outgrow the container's memory limit.
 const JSON_FRESH: Duration = Duration::from_secs(30);
 const JSON_STALE_MAX: Duration = Duration::from_secs(300);
+const JSON_BUDGET: usize = 64 * 1024 * 1024;
 type JsonKey = (String, bool);
-static JSON_CACHE: LazyLock<SwrCache<JsonKey, Value>> = LazyLock::new(|| SwrCache::new(100, JSON_FRESH, JSON_STALE_MAX));
+static JSON_CACHE: LazyLock<SwrCache<JsonKey, Value>> = LazyLock::new(|| SwrCache::new(JSON_BUDGET, JSON_FRESH, JSON_STALE_MAX, json_weight));
 
 // Subreddit about pages (title, icon, rules, member counts) hardly change, yet every listing and
 // post page reads one for its sidebar: on the content windows above, browsing one subreddit asked
 // Reddit for it again every 30s. Their own cache, so they never evict content either.
 const ABOUT_FRESH: Duration = Duration::from_secs(10 * 60);
 const ABOUT_STALE_MAX: Duration = Duration::from_secs(60 * 60);
-static ABOUT_CACHE: LazyLock<SwrCache<JsonKey, Value>> = LazyLock::new(|| SwrCache::new(100, ABOUT_FRESH, ABOUT_STALE_MAX));
+const ABOUT_BUDGET: usize = 8 * 1024 * 1024;
+static ABOUT_CACHE: LazyLock<SwrCache<JsonKey, Value>> = LazyLock::new(|| SwrCache::new(ABOUT_BUDGET, ABOUT_FRESH, ABOUT_STALE_MAX, json_weight));
+
+/// What one entry of the caches above holds, in bytes.
+fn json_weight((path, _): &JsonKey, value: &Value) -> usize {
+	path.capacity() + heap_bytes(value)
+}
 
 /// How long a document stays good. Chosen by `sources::json` from what the path reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
