@@ -150,7 +150,6 @@ pub struct Post {
 	pub gallery: Vec<GalleryMedia>,
 	pub awards: Vec<Award>,
 	pub nsfw: bool,
-	pub out_url: Option<String>,
 	pub ws_url: String,
 	pub is_saved: bool,
 	/// Whether the reader opened this thread before, and how many comments it gained since. Set on
@@ -372,7 +371,6 @@ fn build_post(post: &Value, body: String) -> Post {
 		awards: Award::parse(&data["all_awardings"]),
 		nsfw: flag("over_18"),
 		ws_url: val(post, "websocket_url"),
-		out_url: data["url_overridden_by_dest"].as_str().map(str::to_string),
 		is_saved: false,
 		viewed: false,
 		new_comments: 0,

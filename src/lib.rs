@@ -36,6 +36,7 @@ pub mod startup_check;
 pub mod subreddit;
 pub mod swr_cache;
 pub mod thread;
+mod tracking;
 pub mod transport;
 pub mod upstream_log;
 pub mod user;

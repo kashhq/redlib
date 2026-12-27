@@ -11,6 +11,7 @@ These differences are deliberate; an upstream commit that would undo one is skip
 | Reading Reddit | The JSON API, which refuses anonymous tokens since 2026-10-29 | The Android app's GraphQL API first, the JSON API as fallback |
 | Identity shown to Reddit | A new random device per token, headers shuffled | One lasting app install, with the app's own TLS and header order |
 | Layout and themes | Card, clean and compact layouts, 18 themes | One dense old.reddit-style layout, 8 themes with checked contrast |
+| Outgoing links | As posted | Tracking codes removed (`utm_*`, `fbclid`, share ids) |
 | Reading aids | Settings and subscriptions in cookies | Also saved posts, new-comment marks and named feeds, kept on the server |
 | Speed | Waits on Reddit for expired pages | Shows a recent copy while it refreshes, fetches in parallel, prefetches on hover or touch |
 | Phone | Installable web app | Also a bottom tab bar and offline reading |
