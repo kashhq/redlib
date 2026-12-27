@@ -8,9 +8,13 @@ use crate::utils::{catch_random, error, format_num, info, nsfw_landing, param, r
 use crate::{server::RequestExt, server::ResponseExt, sources::json};
 use askama::Template;
 use cookie::Cookie;
+use futures_util::{stream, StreamExt};
 use hyper::{Body, Request, Response};
 
 use regex::Regex;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::future::Future;
 use std::sync::LazyLock;
 
 // STRUCTS
@@ -280,20 +284,49 @@ pub fn can_access_quarantine(req: &Request<Body>, sub: &str) -> bool {
 	setting(req, &format!("allow_quaran_{}", sub.to_lowercase())).parse().unwrap_or_default()
 }
 
-/// The display name to store for one `+`-separated part of a subscribe/filter request:
-/// Reddit's casing, from the sub's listing when it is there, else from its about.json.
-async fn display_name(part: &str, listing_names: &[(String, &str)]) -> String {
-	if part.starts_with("u_") {
-		return part.to_owned();
+/// How many about pages `display_names` reads at once. A burst no reader's app would send is what
+/// gets the install flagged (docs/fork.md "App-coherent identity").
+const ABOUT_CONCURRENCY: usize = 4;
+
+/// The display names to store for the `+`-separated parts of a subscribe/filter request, in order:
+/// Reddit's casing, or the part as typed when Reddit does not say. One sub reads its about page,
+/// which the page the button is on has just cached. Several read their joint hot listing first,
+/// whose posts name most of them in one call, then the about pages of the rest. `fetch` is
+/// `sources::json`; the tests pass a fake.
+async fn display_names<F, Fut>(parts: &[&str], opted_in: impl Fn(&str) -> bool, fetch: F) -> Vec<String>
+where
+	F: Fn(String, bool) -> Fut,
+	Fut: Future<Output = Result<Value, String>>,
+{
+	let is_sub = |part: &&str| !part.starts_with("u_");
+	let mut known: HashMap<String, String> = HashMap::new();
+	if parts.iter().copied().filter(|part| is_sub(part)).count() > 1 {
+		// `community`'s path for the same subs, so a multireddit just viewed is a cache hit.
+		let posts = fetch(format!("/r/{}/hot.json?&raw_json=1", parts.join("%2B")), false).await.unwrap_or_default();
+		let names = posts["data"]["children"]
+			.as_array()
+			.into_iter()
+			.flatten()
+			.filter_map(|post| post["data"]["subreddit"].as_str());
+		known.extend(names.map(|name| (name.to_lowercase(), name.to_string())));
 	}
-	let lowercase = part.to_lowercase();
-	if let Some(&(_, display)) = listing_names.iter().find(|(name, _)| *name == lowercase) {
-		return display.to_owned();
-	}
-	match json(format!("/r/{part}/about.json?raw_json=1"), true).await {
-		Ok(about) => about["data"]["display_name"].as_str().unwrap_or(part).to_owned(),
-		Err(_) => part.to_owned(),
-	}
+	let missing = parts.iter().copied().filter(|part| is_sub(part) && !known.contains_key(&part.to_lowercase()));
+	let lookups: Vec<_> = missing
+		.map(|part| {
+			let about = fetch(format!("/r/{part}/about.json?raw_json=1"), opted_in(part));
+			let key = part.to_lowercase();
+			async move { about.await.ok()?["data"]["display_name"].as_str().map(|name| (key, name.to_string())) }
+		})
+		.collect();
+	let found: Vec<_> = stream::iter(lookups).buffer_unordered(ABOUT_CONCURRENCY).collect().await;
+	known.extend(found.into_iter().flatten());
+	parts.iter().map(|part| known.get(&part.to_lowercase()).map_or(*part, String::as_str).to_string()).collect()
+}
+
+/// Whether the request stores names, and so needs Reddit's casing. Unsubscribe and unfilter only
+/// remove, ignoring case.
+fn stores_names(action: &[String]) -> bool {
+	action.iter().any(|segment| segment == "subscribe" || segment == "filter")
 }
 
 /// Applies the request path's action to one sub name. The tests are "the path has this
@@ -338,27 +371,14 @@ pub async fn subscriptions_filters(req: Request<Body>) -> Result<Response<Body>,
 	let mut sub_list = preferences.subscriptions;
 	let mut filters = preferences.filters;
 
-	// The sub's hot listing carries each post's subreddit display name, which spares an
-	// about.json request per part in display_name.
-	let posts = json(format!("/r/{sub}/hot.json?raw_json=1"), true).await;
-	let listing_names: Vec<(String, &str)> = posts
-		.as_ref()
-		.ok()
-		.and_then(|posts| posts["data"]["children"].as_array())
-		.map(|list| {
-			list
-				.iter()
-				.map(|post| {
-					let display_name = post["data"]["subreddit"].as_str().unwrap_or_default();
-					(display_name.to_lowercase(), display_name)
-				})
-				.collect()
-		})
-		.unwrap_or_default();
-
-	for part in sub.split('+').filter(|x| x != &"") {
-		let part = display_name(part, &listing_names).await;
-		apply_list_action(&action, &part, &mut sub_list, &mut filters);
+	let parts: Vec<&str> = sub.split('+').filter(|part| !part.is_empty()).collect();
+	let names = if stores_names(&action) {
+		display_names(&parts, |part| can_access_quarantine(&req, part), json).await
+	} else {
+		parts.iter().map(|part| (*part).to_string()).collect()
+	};
+	for name in &names {
+		apply_list_action(&action, name, &mut sub_list, &mut filters);
 	}
 
 	// Redirect back to subreddit
@@ -508,9 +528,62 @@ pub async fn subreddit(sub: &str, quarantined: bool) -> Result<Subreddit, String
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use serde_json::json;
+	use std::sync::Mutex;
 
 	fn owned(items: &[&str]) -> Vec<String> {
 		items.iter().map(|s| (*s).to_string()).collect()
+	}
+
+	/// `display_names` against a Reddit that knows `Rust`, `AskScience` and `aww`, and whose listings
+	/// hold posts of `listed`; with the paths it was asked for.
+	async fn named(parts: &[&str], listed: &[&str]) -> (Vec<String>, Vec<String>) {
+		let asked = Mutex::new(Vec::new());
+		let fetch = |path: String, _: bool| {
+			let posts: Vec<Value> = listed.iter().map(|sub| json!({ "data": { "subreddit": sub } })).collect();
+			let answer = if path.contains("/hot.json") {
+				Ok(json!({ "data": { "children": posts } }))
+			} else {
+				let known = ["Rust", "AskScience", "aww"]
+					.into_iter()
+					.find(|name| path == format!("/r/{}/about.json?raw_json=1", name.to_lowercase()));
+				known.map(|name| json!({ "data": { "display_name": name } })).ok_or_else(|| "missing".to_string())
+			};
+			asked.lock().unwrap().push(path);
+			async move { answer }
+		};
+		let names = display_names(parts, |_| false, fetch).await;
+		(names, asked.into_inner().unwrap())
+	}
+
+	#[tokio::test]
+	async fn display_names_asks_reddit_only_for_what_it_needs() {
+		assert_eq!(
+			named(&["rust"], &[]).await,
+			(owned(&["Rust"]), owned(&["/r/rust/about.json?raw_json=1"])),
+			"one sub: no listing"
+		);
+		assert_eq!(named(&["u_spez"], &[]).await, (owned(&["u_spez"]), vec![]), "a user profile is stored as typed");
+		assert_eq!(
+			named(&["rust", "nope", "u_spez", "askscience", "aww"], &["Rust", "Rust"]).await,
+			(
+				owned(&["Rust", "nope", "u_spez", "AskScience", "aww"]),
+				owned(&[
+					"/r/rust%2Bnope%2Bu_spez%2Baskscience%2Baww/hot.json?&raw_json=1",
+					"/r/nope/about.json?raw_json=1",
+					"/r/askscience/about.json?raw_json=1",
+					"/r/aww/about.json?raw_json=1",
+				])
+			),
+			"several: one listing, then the about pages it did not cover, in the order given"
+		);
+	}
+
+	#[test]
+	fn only_subscribe_and_filter_need_names() {
+		let action = |path: &str| path.split('/').map(String::from).collect::<Vec<_>>();
+		assert!(stores_names(&action("/r/rust/subscribe")) && stores_names(&action("/r/rust/filter")));
+		assert!(!stores_names(&action("/r/rust/unsubscribe")) && !stores_names(&action("/r/rust/unfilter")));
 	}
 
 	#[test]

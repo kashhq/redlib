@@ -8,7 +8,8 @@
 //! `client::request` (REST and HEAD), `client::gql_post`, `oauth_device` (token mints) and
 //! `media_proxy` (the CDN). The cause is a task-local that `server` sets per request and
 //! main.rs around startup. Spawned work (the JSON cache's stale-while-revalidate refresh, token
-//! rotation, the token daemon) does not inherit it and logs `background`.
+//! rotation, the token daemon) does not inherit it and logs `background`; a cache miss runs in its
+//! own task too, but keeps its request's cause (`inherit`).
 //! Querying it: docs/fork.md "Upstream request log".
 
 use hyper::HeaderMap;
@@ -52,7 +53,19 @@ pub fn scope<F: Future>(cause: Cause, future: F) -> impl Future<Output = F::Outp
 	CAUSE.scope(cause, future)
 }
 
-fn current_cause() -> &'static str {
+/// `future` under the caller's cause, read now: for work that moves to its own task but still
+/// answers this request (`swr_cache`'s cold misses), which would otherwise log `background`.
+pub(crate) fn inherit<F: Future>(future: F) -> impl Future<Output = F::Output> {
+	let cause = CAUSE.try_with(|cause| *cause).ok();
+	async move {
+		match cause {
+			Some(cause) => scope(cause, future).await,
+			None => future.await,
+		}
+	}
+}
+
+pub(crate) fn current_cause() -> &'static str {
 	CAUSE.try_with(|cause| cause.name()).unwrap_or("background")
 }
 

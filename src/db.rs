@@ -51,11 +51,14 @@ pub fn init() {
 	LazyLock::force(&DB);
 }
 
-/// Record a post visit. Upserts so revisits update the timestamp.
-pub fn record_visit(post_id: &str, title: &str, subreddit: &str, url: &str) {
-	if let Err(e) = DB.lock().unwrap().record_visit(post_id, title, subreddit, url, now()) {
-		error!("Failed to record visit for {post_id}: {e}");
-	}
+/// Record a post visit and drop the visits past the window, off the request path: the commit waits
+/// for the disk, and no page reads its result. Upserts so revisits update the timestamp.
+pub fn record_visit(post_id: String, title: String, subreddit: String, url: String) {
+	tokio::task::spawn_blocking(move || {
+		if let Err(e) = DB.lock().unwrap().record_visit(&post_id, &title, &subreddit, &url, now()) {
+			error!("Failed to record visit for {post_id}: {e}");
+		}
+	});
 }
 
 /// Get the set of post IDs visited in the last 7 days.
@@ -108,13 +111,6 @@ pub fn saved_items_grouped() -> Vec<SavedGroup> {
 	})
 }
 
-/// Delete reading history entries older than 7 days.
-pub fn cleanup_history() {
-	if let Err(e) = DB.lock().unwrap().cleanup_history(now()) {
-		error!("Failed to cleanup reading history: {e}");
-	}
-}
-
 /// The one Android-app install redlib presents as, as stored: a single row (`id = 1`). Mapped to
 /// and from `app_install::Install`, which owns its rules (release upgrades, phone choice).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,14 +159,17 @@ impl Store {
 		Ok(Self { conn })
 	}
 
+	/// The upsert and the cleanup are one transaction, so one commit.
 	fn record_visit(&self, post_id: &str, title: &str, subreddit: &str, url: &str, at: i64) -> rusqlite::Result<()> {
-		self.conn.execute(
+		let tx = self.conn.unchecked_transaction()?;
+		tx.execute(
 			"INSERT INTO reading_history (post_id, title, subreddit, url, visited_at)
 			 VALUES (?1, ?2, ?3, ?4, ?5)
 			 ON CONFLICT(post_id) DO UPDATE SET visited_at = ?5, title = ?2",
 			params![post_id, title, subreddit, url, at],
 		)?;
-		Ok(())
+		tx.execute("DELETE FROM reading_history WHERE visited_at < ?1", params![at - HISTORY_WINDOW_SECS])?;
+		tx.commit()
 	}
 
 	fn visited_ids(&self, now: i64) -> rusqlite::Result<HashSet<String>> {
@@ -227,11 +226,6 @@ impl Store {
 			}
 		}
 		Ok(groups)
-	}
-
-	fn cleanup_history(&self, now: i64) -> rusqlite::Result<()> {
-		self.conn.execute("DELETE FROM reading_history WHERE visited_at < ?1", params![now - HISTORY_WINDOW_SECS])?;
-		Ok(())
 	}
 
 	fn load_app_install(&self) -> rusqlite::Result<Option<AppInstallRow>> {
@@ -375,20 +369,20 @@ mod tests {
 	}
 
 	#[test]
-	fn cleanup_history_drops_only_visits_older_than_the_window() {
+	fn record_visit_drops_only_visits_older_than_the_window() {
 		let store = memory();
 		store.record_visit("old", "t", "rust", "/u", NOW - 8 * DAY).unwrap();
 		store.record_visit("recent", "t", "rust", "/u", NOW - DAY).unwrap();
-		store.cleanup_history(NOW).unwrap();
+		store.record_visit("now", "t", "rust", "/u", NOW).unwrap();
 		let remaining: Vec<String> = store
 			.conn
-			.prepare("SELECT post_id FROM reading_history")
+			.prepare("SELECT post_id FROM reading_history ORDER BY visited_at")
 			.unwrap()
 			.query_map([], |row| row.get(0))
 			.unwrap()
 			.map(Result::unwrap)
 			.collect();
-		assert_eq!(remaining, ["recent"]);
+		assert_eq!(remaining, ["recent", "now"]);
 	}
 
 	#[test]
