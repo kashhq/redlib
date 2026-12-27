@@ -330,3 +330,9 @@ Why: `reading_history` was written on every post view and never read, and was wr
 Decision: `thread_visits` keeps one row per thread (last visit, the baseline for "new", the comment count). New comments are those created after the baseline, so nothing is stored per comment. A visit within 30 min keeps the baseline, computed by the same rule on read and on write, so the write stays off the request path.
 Rejected: tracking which comments were scrolled past (a client script reporting back), and migrating the old rows (prefetches and visits are indistinguishable).
 Consequence: `reading_history` stays in existing databases, unread; drop it by hand if wanted. The first visit after the upgrade marks nothing.
+
+## 2026-12-26 — r/all is a search for every post
+Why: Reddit retired r/all in its app: AllFeedSdui still runs but answers with no posts, under our hash and the one a current client sends, and REST is blocked, so r/all was an error page.
+Decision: SearchPosts with `self:yes OR self:no`, which every post matches, through the multireddit path. Checked live: top of the day is r/popular's order plus higher-scored posts r/popular leaves out.
+Rejected: old.reddit.com/r/all, as Amqx/reddit-gql now does (it needs a logged-in session cookie).
+Consequence: one request instead of two and 25 posts on page one instead of 9. No NSFW posts; rising and controversial read as hot, as in a multireddit.

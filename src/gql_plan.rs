@@ -187,20 +187,18 @@ async fn popular(page: &Page, gql: GqlFetch<'_>) -> Result<Value, GqlError> {
 	nonempty(listing, "PopularFeedElements")
 }
 
-/// r/all names its posts (`groupId`); PostsByIds fetches them.
-async fn all(page: &Page, gql: GqlFetch<'_>) -> Result<Value, GqlError> {
-	let response = call(gql, gql_ops::all_feed(page)).await?;
-	let (cells, cursor) = connection(&response["data"]["allV3"]["elements"]);
-	let ids: Vec<String> = cells
-		.iter()
-		.filter_map(|cell| cell["groupId"].as_str())
-		.filter(|id| id.starts_with("t3_"))
-		.map(str::to_string)
-		.collect();
-	if ids.is_empty() {
-		return Err(failed("AllFeedSdui", "returned no posts"));
+/// Matches every post: each one is a text post or is not.
+const EVERY_POST: &str = "self:yes OR self:no";
+
+/// r/all as a search. Reddit retired the app's own feed (AllFeedSdui answers with no posts since
+/// December 2026, under the hash newer apps send too). Search leaves NSFW posts out.
+async fn all(page: &SearchPage, gql: GqlFetch<'_>) -> Result<Value, GqlError> {
+	let listing = search(EVERY_POST, page, gql).await?;
+	// Search runs out of pages; only a first page without posts is a fault.
+	if page.after.is_some() {
+		return Ok(listing);
 	}
-	nonempty(listing(posts_by_ids(&ids, gql).await?, cursor), "AllFeedSdui")
+	nonempty(listing, "SearchPosts for r/all")
 }
 
 async fn posts_by_ids(ids: &[String], gql: GqlFetch<'_>) -> Result<Vec<Value>, GqlError> {
@@ -580,18 +578,24 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn all_names_ids_that_posts_by_ids_fills() {
-		let cells = json!({ "data": { "allV3": { "elements": { "edges": [{"node": {"groupId": "t3_a"}}, {"node": {"groupId": "ad_1"}}], "pageInfo": {"endCursor": "c"} } } } });
-		let posts = json!({ "data": { "postsInfoByIds": [node("t3_a", ""), null] } });
-		let fake = Fake::new(vec![("AllFeedSdui", cells), ("PostsByIds", posts)]);
-		let listing = fake.run("/r/all/hot.json", false).await.unwrap();
+	async fn all_is_a_search_that_matches_every_post() {
+		let found = |posts: Vec<Value>, cursor| vec![("SearchPosts", json!({ "data": { "search": { "general": { "posts": edges(posts, cursor) } } } }))];
+		let fake = Fake::new(found(vec![node("t3_a", "")], Some("c")));
+		let listing = fake.run("/r/all/top.json", false).await.unwrap();
 		assert_eq!(
 			(ids(&listing), listing["data"]["after"].as_str()),
 			(vec!["t3_a".to_string()], Some(after_param("c").as_str()))
 		);
-		assert_eq!(fake.sent.lock().unwrap()[1]["variables"]["ids"], json!(["t3_a"]));
-		let none = Fake::new(vec![("AllFeedSdui", json!({ "data": { "allV3": { "elements": { "edges": [] } } } }))]);
-		assert!(matches!(none.run("/r/all/hot.json", false).await, Err(GqlError::Failed(_))));
+		let sent = fake.sent.lock().unwrap().clone();
+		assert_eq!(sent.len(), 1, "one request");
+		let variables = &sent[0]["variables"];
+		assert_eq!((variables["query"].as_str(), variables["sort"].as_str()), (Some("self:yes OR self:no"), Some("TOP")));
+		assert_eq!(variables["filters"], json!([{ "key": "time_range", "value": "day" }]));
+
+		let empty = Fake::new(found(Vec::new(), None));
+		assert!(matches!(empty.run("/r/all/hot.json", false).await, Err(GqlError::Failed(_))));
+		let last_page = format!("/r/all/hot.json?after={}", after_param("c"));
+		assert!(ids(&empty.run(&last_page, false).await.unwrap()).is_empty(), "the search ran out");
 	}
 
 	#[tokio::test]

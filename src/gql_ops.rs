@@ -33,11 +33,6 @@ const POPULAR_FEED: Operation = Operation {
 	name: "PopularFeedElements",
 	hash: "728c0f9a4d12c17b8cffe07669bb1a8770b0f2ec0c84e040485f8fad2d9c417f",
 };
-/// r/all as post ids only (`groupId`); the posts come from `POSTS_BY_IDS`.
-const ALL_FEED: Operation = Operation {
-	name: "AllFeedSdui",
-	hash: "0e9c0045dd244e934efd0ea4fefc00cb0b4d91523e2f09c8af075856cb59b937",
-};
 const POSTS_BY_IDS: Operation = Operation {
 	name: "PostsByIds",
 	hash: "29a8d4c6e135fffb95fc4cd303c57ad926c6c5ff582f4c4577c8a69b7f322d91",
@@ -64,6 +59,7 @@ const COMMENTS_BY_IDS: Operation = Operation {
 	hash: "51ab9f2e0eb87b6dac9aac02012ba7046049e516ec55ec442abfed0f19c6f311",
 };
 /// Post search; `subreddit:<name>` in the query restricts it, and an `OR` of those is a multireddit.
+/// r/all is a search too (`gql_plan::all`).
 const SEARCH_POSTS: Operation = Operation {
 	name: "SearchPosts",
 	hash: "8610e33521c90caa8d12576800c18b708ce0d19df3dfac8e2aad55d9860e4bf9",
@@ -95,12 +91,12 @@ pub(crate) fn body(op: &Operation, variables: Value) -> Value {
 	})
 }
 
-/// `variables` plus a feed page's sort, its range under `range_key` (the operations disagree on
-/// the name) and its cursor; absent ones are left out, as the app sends them.
-fn paged(mut variables: Value, page: &Page, range_key: &str) -> Value {
+/// `variables` plus a feed page's sort, range and cursor; absent ones are left out, as the app
+/// sends them.
+fn paged(mut variables: Value, page: &Page) -> Value {
 	variables["sort"] = page.sort.gql().into();
 	if let Some(range) = page.range {
-		variables[range_key] = range.gql().into();
+		variables["range"] = range.gql().into();
 	}
 	if let Some(after) = &page.after {
 		variables["after"] = after.as_str().into();
@@ -110,15 +106,11 @@ fn paged(mut variables: Value, page: &Page, range_key: &str) -> Value {
 
 pub(crate) fn subreddit_feed(sub: &str, page: &Page) -> Value {
 	let variables = json!({ "subredditName": sub, "pageSize": PAGE_SIZE, "includeSubredditInPosts": true });
-	body(&SUBREDDIT_FEED, paged(variables, page, "range"))
+	body(&SUBREDDIT_FEED, paged(variables, page))
 }
 
 pub(crate) fn popular_feed(page: &Page) -> Value {
-	body(&POPULAR_FEED, paged(json!({ "pageSize": PAGE_SIZE }), page, "range"))
-}
-
-pub(crate) fn all_feed(page: &Page) -> Value {
-	body(&ALL_FEED, paged(json!({}), page, "time"))
+	body(&POPULAR_FEED, paged(json!({ "pageSize": PAGE_SIZE }), page))
 }
 
 pub(crate) fn posts_by_ids(ids: &[String]) -> Value {
@@ -135,11 +127,11 @@ pub(crate) fn user_profile(name: &str) -> Value {
 
 pub(crate) fn user_posts(name: &str, page: &Page) -> Value {
 	let variables = json!({ "username": name, "pageSize": PAGE_SIZE, "includeSubredditInPosts": true });
-	body(&USER_POSTS, paged(variables, page, "range"))
+	body(&USER_POSTS, paged(variables, page))
 }
 
 pub(crate) fn user_comments(name: &str, page: &Page) -> Value {
-	body(&USER_COMMENTS, paged(json!({ "name": name }), page, "range"))
+	body(&USER_COMMENTS, paged(json!({ "name": name }), page))
 }
 
 pub(crate) fn comments_by_ids(ids: &[String]) -> Value {
@@ -222,8 +214,6 @@ mod tests {
 		assert_eq!(first, json!({ "subredditName": "rust", "sort": "HOT", "pageSize": 25, "includeSubredditInPosts": true }));
 		let top = popular_feed(&page(Sort::Top, Some(Range::Week), Some("c1")))["variables"].clone();
 		assert_eq!(top, json!({ "sort": "TOP", "range": "WEEK", "after": "c1", "pageSize": 25 }));
-		// AllFeedSdui names its range `time`
-		assert_eq!(all_feed(&page(Sort::Top, Some(Range::Day), None))["variables"], json!({ "sort": "TOP", "time": "DAY" }));
 		assert_eq!(user_posts("spez", &page(Sort::New, None, None))["variables"]["username"], "spez");
 		assert_eq!(
 			user_comments("spez", &page(Sort::New, Some(Range::All), None))["variables"],
