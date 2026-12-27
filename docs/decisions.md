@@ -324,3 +324,9 @@ Why: an I/O audit found cold misses were not single-flighted (a tap's prefetch a
 Decision: `SwrCache` keeps one map of fetches in flight, for misses and refreshes alike; each runs in its own task (an aborted prefetch must not cancel the fetch the click waits on) and a miss keeps its log cause through `upstream_log::inherit`. About pages get `Lifetime::SubredditAbout` (10 min, 1 h). Comments are fetched beside the post in the default sort: 6 of 168 posts across seven live listings suggested another sort, and only those cost a second request.
 Rejected: a longer window for content (it would show stale listings), and unbounded about lookups on a multireddit subscribe (4 at a time; a burst is what gets the install flagged).
 Consequence: an abandoned page's fetch finishes and is cached. An NSFW-gated profile wastes its listing request, as gated subreddits already did.
+
+## 2026-12-26 — Thread visits replace the unread reading history
+Why: `reading_history` was written on every post view and never read, and was wrong: a prefetch counted as a visit, while the click it anticipated came from the rendered cache and did not.
+Decision: `thread_visits` keeps one row per thread (last visit, the baseline for "new", the comment count). New comments are those created after the baseline, so nothing is stored per comment. A visit within 30 min keeps the baseline, computed by the same rule on read and on write, so the write stays off the request path.
+Rejected: tracking which comments were scrolled past (a client script reporting back), and migrating the old rows (prefetches and visits are indistinguishable).
+Consequence: `reading_history` stays in existing databases, unread; drop it by hand if wanted. The first visit after the upgrade marks nothing.

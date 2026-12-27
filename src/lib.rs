@@ -39,3 +39,4 @@ pub mod transport;
 pub mod upstream_log;
 pub mod user;
 pub mod utils;
+pub mod visits;

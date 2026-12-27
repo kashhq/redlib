@@ -1,20 +1,24 @@
 use log::{error, info};
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
-const HISTORY_WINDOW_SECS: i64 = 7 * 24 * 60 * 60;
+/// How long a visit is remembered.
+const VISIT_WINDOW_SECS: i64 = 30 * 24 * 60 * 60;
+/// Opens of a thread closer together than this are one visit, so a refresh keeps its "new" marks.
+const SAME_VISIT_SECS: i64 = 30 * 60;
 
 // Idempotent by construction (IF NOT EXISTS): it runs on every open, so a new table or index is
 // added here and existing databases pick it up at the next start. A column change to an existing
 // table needs a real migration step, which this file does not have yet.
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS reading_history (
+// Databases older than 0.46.0 also hold `reading_history`, which nothing reads or writes: it counted
+// prefetched pages as visits, so `thread_visits` starts over.
+const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS thread_visits (
 		post_id TEXT PRIMARY KEY,
-		title TEXT NOT NULL,
-		subreddit TEXT NOT NULL,
-		url TEXT NOT NULL,
-		visited_at INTEGER NOT NULL
-	);
+		seen_at INTEGER NOT NULL,
+		since INTEGER,
+		comments INTEGER NOT NULL
+	) WITHOUT ROWID;
 	CREATE TABLE IF NOT EXISTS saved_items (
 		post_id TEXT PRIMARY KEY,
 		title TEXT NOT NULL,
@@ -22,7 +26,7 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS reading_history (
 		url TEXT NOT NULL,
 		saved_at INTEGER NOT NULL
 	);
-	CREATE INDEX IF NOT EXISTS idx_history_visited_at ON reading_history(visited_at);
+	CREATE INDEX IF NOT EXISTS idx_visits_seen_at ON thread_visits(seen_at);
 	CREATE INDEX IF NOT EXISTS idx_saved_subreddit ON saved_items(subreddit);
 	CREATE TABLE IF NOT EXISTS app_install (
 		id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -51,21 +55,30 @@ pub fn init() {
 	LazyLock::force(&DB);
 }
 
-/// Record a post visit and drop the visits past the window, off the request path: the commit waits
-/// for the disk, and no page reads its result. Upserts so revisits update the timestamp.
-pub fn record_visit(post_id: String, title: String, subreddit: String, url: String) {
+/// Record that the reader opened a thread showing `comments` comments, off the request path: the
+/// commit waits for the disk, and the page does not depend on it (`new_since`).
+pub fn record_visit(post_id: String, comments: i64) {
 	tokio::task::spawn_blocking(move || {
-		if let Err(e) = DB.lock().unwrap().record_visit(&post_id, &title, &subreddit, &url, now()) {
+		if let Err(e) = DB.lock().unwrap().record_visit(&post_id, comments, now()) {
 			error!("Failed to record visit for {post_id}: {e}");
 		}
 	});
 }
 
-/// Get the set of post IDs visited in the last 7 days.
-pub fn visited_ids() -> HashSet<String> {
-	DB.lock().unwrap().visited_ids(now()).unwrap_or_else(|e| {
-		error!("Failed to read reading history: {e}");
-		HashSet::new()
+/// When the reader's previous visit to a thread was: comments posted later are new to them. None
+/// on a first visit.
+pub fn new_since(post_id: &str) -> Option<i64> {
+	DB.lock().unwrap().new_since(post_id, now()).unwrap_or_else(|e| {
+		error!("Failed to read the last visit to {post_id}: {e}");
+		None
+	})
+}
+
+/// The visited threads among `post_ids`, each with its comment count at the last visit.
+pub fn visited(post_ids: &[&str]) -> HashMap<String, i64> {
+	DB.lock().unwrap().visited(post_ids).unwrap_or_else(|e| {
+		error!("Failed to read thread visits: {e}");
+		HashMap::new()
 	})
 }
 
@@ -159,23 +172,37 @@ impl Store {
 		Ok(Self { conn })
 	}
 
-	/// The upsert and the cleanup are one transaction, so one commit.
-	fn record_visit(&self, post_id: &str, title: &str, subreddit: &str, url: &str, at: i64) -> rusqlite::Result<()> {
+	/// A visit later than `SAME_VISIT_SECS` after the last one makes that last one the baseline for
+	/// "new"; a sooner one keeps the baseline. One transaction with the cleanup, so one commit.
+	fn record_visit(&self, post_id: &str, comments: i64, at: i64) -> rusqlite::Result<()> {
 		let tx = self.conn.unchecked_transaction()?;
 		tx.execute(
-			"INSERT INTO reading_history (post_id, title, subreddit, url, visited_at)
-			 VALUES (?1, ?2, ?3, ?4, ?5)
-			 ON CONFLICT(post_id) DO UPDATE SET visited_at = ?5, title = ?2",
-			params![post_id, title, subreddit, url, at],
+			"INSERT INTO thread_visits (post_id, seen_at, since, comments) VALUES (?1, ?2, NULL, ?3)
+			 ON CONFLICT(post_id) DO UPDATE SET
+				since = CASE WHEN ?2 - seen_at >= ?4 THEN seen_at ELSE since END, seen_at = ?2, comments = ?3",
+			params![post_id, at, comments, SAME_VISIT_SECS],
 		)?;
-		tx.execute("DELETE FROM reading_history WHERE visited_at < ?1", params![at - HISTORY_WINDOW_SECS])?;
+		tx.execute("DELETE FROM thread_visits WHERE seen_at < ?1", params![at - VISIT_WINDOW_SECS])?;
 		tx.commit()
 	}
 
-	fn visited_ids(&self, now: i64) -> rusqlite::Result<HashSet<String>> {
-		let mut stmt = self.conn.prepare("SELECT post_id FROM reading_history WHERE visited_at > ?1")?;
-		let ids = stmt.query_map(params![now - HISTORY_WINDOW_SECS], |row| row.get(0))?.filter_map(Result::ok).collect();
-		Ok(ids)
+	/// The baseline `record_visit` stores for a visit at `now`, whether or not it has run yet.
+	fn new_since(&self, post_id: &str, now: i64) -> rusqlite::Result<Option<i64>> {
+		self
+			.conn
+			.prepare_cached("SELECT CASE WHEN ?2 - seen_at >= ?3 THEN seen_at ELSE since END FROM thread_visits WHERE post_id = ?1")?
+			.query_row(params![post_id, now, SAME_VISIT_SECS], |row| row.get(0))
+			.optional()
+			.map(Option::flatten)
+	}
+
+	/// One query for a whole listing: the ids travel as one JSON array.
+	fn visited(&self, post_ids: &[&str]) -> rusqlite::Result<HashMap<String, i64>> {
+		self
+			.conn
+			.prepare_cached("SELECT post_id, comments FROM thread_visits WHERE post_id IN (SELECT value FROM json_each(?1))")?
+			.query_map([serde_json::json!(post_ids).to_string()], |row| Ok((row.get(0)?, row.get(1)?)))?
+			.collect()
 	}
 
 	/// Saving an already-saved post keeps its original `saved_at`.
@@ -341,7 +368,7 @@ mod tests {
 			.unwrap()
 			.map(Result::unwrap)
 			.collect();
-		assert_eq!(tables, ["app_install", "idx_history_visited_at", "idx_saved_subreddit", "reading_history", "saved_items"]);
+		assert_eq!(tables, ["app_install", "idx_saved_subreddit", "idx_visits_seen_at", "saved_items", "thread_visits"]);
 	}
 
 	#[test]
@@ -354,35 +381,40 @@ mod tests {
 	}
 
 	#[test]
-	fn record_visit_upserts_the_timestamp_and_title() {
+	fn new_since_is_the_previous_visit_and_survives_a_refresh() {
 		let store = memory();
-		store.record_visit("p1", "Old title", "rust", "/r/rust/comments/p1", NOW - 8 * DAY).unwrap();
-		assert!(store.visited_ids(NOW).unwrap().is_empty(), "an 8-day-old visit is outside the window");
+		let (first, second) = (NOW - DAY, NOW);
+		assert_eq!(store.new_since("p1", first).unwrap(), None);
+		store.record_visit("p1", 10, first).unwrap();
+		assert_eq!(store.new_since("p1", first + 60).unwrap(), None, "a refresh of the first visit marks nothing");
 
-		store.record_visit("p1", "New title", "rust", "/r/rust/comments/p1", NOW).unwrap();
-		assert_eq!(store.visited_ids(NOW).unwrap(), HashSet::from(["p1".to_string()]));
-		let (count, title): (i64, String) = store
-			.conn
-			.query_row("SELECT COUNT(*), MAX(title) FROM reading_history", [], |row| Ok((row.get(0)?, row.get(1)?)))
-			.unwrap();
-		assert_eq!((count, title.as_str()), (1, "New title"));
+		assert_eq!(store.new_since("p1", second).unwrap(), Some(first), "before the visit is recorded");
+		store.record_visit("p1", 15, second).unwrap();
+		assert_eq!(store.new_since("p1", second).unwrap(), Some(first), "and after");
+		store.record_visit("p1", 16, second + SAME_VISIT_SECS - 1).unwrap();
+		assert_eq!(store.new_since("p1", second + SAME_VISIT_SECS).unwrap(), Some(first), "a refresh keeps the marks");
+		assert_eq!(store.new_since("p1", second + 2 * SAME_VISIT_SECS).unwrap(), Some(second + SAME_VISIT_SECS - 1));
 	}
 
 	#[test]
-	fn record_visit_drops_only_visits_older_than_the_window() {
+	fn visited_finds_only_the_ids_asked_for_with_their_last_count() {
 		let store = memory();
-		store.record_visit("old", "t", "rust", "/u", NOW - 8 * DAY).unwrap();
-		store.record_visit("recent", "t", "rust", "/u", NOW - DAY).unwrap();
-		store.record_visit("now", "t", "rust", "/u", NOW).unwrap();
-		let remaining: Vec<String> = store
-			.conn
-			.prepare("SELECT post_id FROM reading_history ORDER BY visited_at")
-			.unwrap()
-			.query_map([], |row| row.get(0))
-			.unwrap()
-			.map(Result::unwrap)
-			.collect();
-		assert_eq!(remaining, ["recent", "now"]);
+		store.record_visit("a", 1, NOW).unwrap();
+		store.record_visit("a", 5, NOW + 1).unwrap();
+		store.record_visit("b", 2, NOW).unwrap();
+		assert_eq!(store.visited(&["a", "c", "x\"]'"]).unwrap(), HashMap::from([("a".to_string(), 5)]));
+		assert!(store.visited(&[]).unwrap().is_empty());
+	}
+
+	#[test]
+	fn record_visit_forgets_visits_older_than_the_window() {
+		let store = memory();
+		store.record_visit("old", 1, NOW - VISIT_WINDOW_SECS - 1).unwrap();
+		store.record_visit("kept", 1, NOW - VISIT_WINDOW_SECS + 1).unwrap();
+		store.record_visit("now", 1, NOW).unwrap();
+		let mut left: Vec<String> = store.visited(&["old", "kept", "now"]).unwrap().into_keys().collect();
+		left.sort();
+		assert_eq!(left, ["kept", "now"]);
 	}
 
 	#[test]

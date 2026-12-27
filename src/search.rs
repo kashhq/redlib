@@ -3,6 +3,7 @@ use crate::model::{filter_posts, Post};
 use crate::preferences::{get_filters, setting, Preferences};
 use crate::rewrite::format_url;
 use crate::utils::{self, catch_random, error, format_num, param, redirect, template, val};
+use crate::visits::mark_viewed;
 use crate::{
 	server::RequestExt,
 	sources::json,
@@ -144,6 +145,7 @@ pub async fn find(req: Request<Body>) -> Result<Response<Body>, String> {
 		})),
 		Some(Ok((mut posts, after))) => {
 			let (_, all_posts_filtered) = filter_posts(&mut posts, &filters);
+			mark_viewed(&mut posts);
 			let no_posts = posts.is_empty();
 			let all_posts_hidden_nsfw = !no_posts && (posts.iter().all(|p| p.flags.nsfw) && setting(&req, "show_nsfw") != "on");
 			Ok(template(&SearchTemplate {

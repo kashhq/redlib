@@ -55,7 +55,7 @@
 		<!-- SORT FORM -->
        <div id="commentQueryForms">
 		<form id="sort">
-			<p id="comment_count">{{post.comments.0}} {% if post.comments.0 == "1" %}comment{% else %}comments{% endif %} <span id="sorted_by">sorted by </span></p>
+			<p id="comment_count">{{post.comments.0}} {% if post.comments.0 == "1" %}comment{% else %}comments{% endif %}{% if new_comments > 0 %} &bull; <span class="new_count">{{ new_comments }} new since your last visit</span>{% endif %} <span id="sorted_by">sorted by </span></p>
 			<select name="sort" title="Sort comments by" id="commentSortSelect"> 
 				{% call utils::options(sort, ["confidence", "top", "new", "controversial", "old", "qa"], "confidence") %}
       </select>

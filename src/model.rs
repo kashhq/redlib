@@ -164,6 +164,7 @@ pub struct Post {
 	pub created_ts: u64,
 	pub num_duplicates: u64,
 	pub comments: (String, String),
+	pub num_comments: i64,
 	pub gallery: Vec<GalleryMedia>,
 	pub awards: Awards,
 	pub nsfw: bool,
@@ -171,6 +172,12 @@ pub struct Post {
 	pub ws_url: String,
 	#[serde(skip)]
 	pub is_saved: bool,
+	/// Whether the reader opened this thread before, and how many comments it gained since. Set on
+	/// listings by `visits::mark_viewed`.
+	#[serde(skip)]
+	pub viewed: bool,
+	#[serde(skip)]
+	pub new_comments: i64,
 }
 
 impl Post {
@@ -276,12 +283,15 @@ impl Post {
 				created_ts,
 				num_duplicates: post["data"]["num_duplicates"].as_u64().unwrap_or(0),
 				comments: format_num(data["num_comments"].as_i64().unwrap_or_default()),
+				num_comments: data["num_comments"].as_i64().unwrap_or_default(),
 				gallery,
 				awards,
 				nsfw: post["data"]["over_18"].as_bool().unwrap_or_default(),
 				ws_url: val(post, "websocket_url"),
 				out_url: post["data"]["url_overridden_by_dest"].as_str().map(|a| a.to_string()),
 				is_saved: false,
+				viewed: false,
+				new_comments: 0,
 			});
 		}
 		Ok((posts, res["data"]["after"].as_str().unwrap_or_default().to_string()))
@@ -309,6 +319,8 @@ pub struct Comment {
 	pub awards: Awards,
 	pub collapsed: bool,
 	pub is_filtered: bool,
+	/// Posted since the reader's previous visit (`CommentContext::new_since`).
+	pub is_new: bool,
 	pub more_count: i64,
 	/// Where a "more" placeholder links (`comments::build_comment`): its GraphQL cursor when it
 	/// has one, else the parent comment's page.
@@ -517,12 +529,15 @@ pub async fn parse_post(post: &Value) -> Post {
 		created_ts,
 		num_duplicates: post["data"]["num_duplicates"].as_u64().unwrap_or(0),
 		comments: format_num(post["data"]["num_comments"].as_i64().unwrap_or_default()),
+		num_comments: post["data"]["num_comments"].as_i64().unwrap_or_default(),
 		gallery,
 		awards,
 		nsfw: post["data"]["over_18"].as_bool().unwrap_or_default(),
 		ws_url: val(post, "websocket_url"),
 		out_url: post["data"]["url_overridden_by_dest"].as_str().map(|a| a.to_string()),
 		is_saved: false,
+		viewed: false,
+		new_comments: 0,
 	}
 }
 

@@ -1720,6 +1720,8 @@ summary.comment_data {
     color: var(--or-title);
 }
 
+/* `.viewed` is the server's record (visits.rs), so it holds on every device */
+.oldreddit .post.viewed .post_title a,
 .oldreddit .post_title a:visited {
     color: var(--or-title-quiet);
 }
@@ -2001,6 +2003,18 @@ summary.comment_data {
     font-size: 11.5px;
     opacity: 1;
     color: var(--or-meta);
+}
+
+/* Comments posted since the previous visit: a word, not color alone. No tint behind it: 9% accent
+   takes accent text on Paper from 4.6:1 to 4.1:1 */
+.oldreddit .new_count,
+.oldreddit .new_mark {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.oldreddit .new_mark {
+    font-size: 11.5px;
 }
 
 /* Long-form reading: 82% mix, not the 66% visited tone — comments are
