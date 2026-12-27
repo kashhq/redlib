@@ -3,7 +3,7 @@
 > An alternative private front-end to Reddit, with its origins in [Libreddit](https://github.com/libreddit/libreddit).
 
 > [!NOTE]
-> **This is a personal fork**, heavily customized for a single self-hosted instance. Major divergences from upstream: a single dense "utility broadsheet" layout (system fonts, `color-mix()` design tokens), 8 curated WCAG-tuned themes including a Hacker News-inspired default, HN-grade comment ergonomics (depth ramp, hover actions, collapse controls), a mobile tab bar, offline reading via service worker, server-side saved posts, a rendered-HTML cache, a stale-while-revalidate Reddit cache with idle prefetch of the posts you're likely to open next, concurrent upstream fetches, and an async OAuth bootstrap that can't wedge on a bad network. **See [`docs/fork.md`](docs/fork.md) for the full list**, and [`AGENTS.md`](AGENTS.md) for architecture and conventions. Upstream docs below remain accurate for configuration; deployment is the fork's own (see [Deployment](#deployment)).
+> **This is a personal fork** of [redlib-org/redlib](https://github.com/redlib-org/redlib), customized for one self-hosted instance. It still follows upstream: new commits are brought in as they come. See [what is different](#what-is-different-from-upstream).
 
 ![screenshot](https://i.ibb.co/18vrdxk/redlib-rust.png)
 
@@ -38,6 +38,7 @@
    - [Commands](#commands)
    - [Architecture](#architecture)
    - [Deployment](#deployment)
+   - [What is different from upstream](#what-is-different-from-upstream)
    - [Tracking upstream](#tracking-upstream)
    - [Documentation](#documentation)
 6. [Configuration](#configuration)
@@ -71,9 +72,9 @@ Redlib currently implements most of Reddit's (signed-out) functionalities but st
 ## Built with
 
 - [Rust](https://www.rust-lang.org/) - Programming language
-- [Hyper](https://github.com/hyperium/hyper) - HTTP server and client
+- [Hyper](https://github.com/hyperium/hyper) - HTTP server
 - [Askama](https://github.com/askama-rs/askama) - Templating engine
-- [Rustls](https://github.com/rustls/rustls) - TLS library
+- [wreq](https://github.com/0x676e67/wreq) - HTTP client for Reddit, on BoringSSL
 
 ## How is it different from other Reddit front ends?
 
@@ -154,7 +155,9 @@ For transparency, I hope to describe all the ways Redlib handles user privacy.
 
 #### Server
 
-- **Logging:** In production (when running the binary, hosting with docker, or using the official instances), Redlib logs nothing. When debugging (running from source without `--release`), Redlib logs post IDs fetched to aid with troubleshooting.
+- **Logging:** Redlib logs one line per request it sends to Reddit, with the path (so subreddits, users, searches and post IDs), status and duration, plus warnings and errors. `RUST_LOG` changes this.
+
+- **Storage:** Saved posts and the threads opened in the last 30 days are kept in a local SQLite database.
 
 - **Cookies:** Redlib uses optional cookies to store any configured settings in the settings menu. These are not cross-site cookies and the cookies hold no personal data.
 
@@ -162,7 +165,7 @@ For transparency, I hope to describe all the ways Redlib handles user privacy.
 
 # Running this fork
 
-This block is the fork's own; everything outside it is upstream's text, kept for configuration reference.
+This block and [Configuration](#configuration) describe the fork; the rest is mostly upstream's text.
 
 ## Getting started
 
@@ -172,7 +175,7 @@ cp .env.example .env    # read from the working directory at startup; edit as ne
 REDLIB_DB_PATH=/tmp/redlib.db cargo run -- -p 8199
 ```
 
-The listener opens only after the OAuth bootstrap against Reddit succeeds, so a local run needs network access to Reddit. The Mac has no system Rust; after any `make` (which materializes `devkit/`), prefix commands with `PATH="$(devkit/bin/rust_toolchain.sh .):$PATH"` to use the pinned toolchain from `rust-toolchain.toml`.
+The listener opens only after the OAuth bootstrap against Reddit succeeds, so a local run needs network access to Reddit. The Mac has no system Rust; after any `make` (which materializes `devkit/`), run cargo through `devkit/bin/toolchain_exec.sh` to use the pinned toolchain from `rust-toolchain.toml`.
 
 ## Commands
 
@@ -180,14 +183,15 @@ The listener opens only after the OAuth bootstrap against Reddit succeeds, so a 
 |---|---|
 | `make ci-quick` | devkit, toolchain, workflow, docs and release guards, `cargo fmt --check`, clippy `-D warnings` |
 | `make ci-unit` | `cargo test`, offline (live-Reddit tests are `#[ignore]`d) |
-| `make ci-image` | builds the Dockerfile for this host's platform and checks its `APP_VERSION` |
+| `make ci-image` | builds the Dockerfile for this host's platform |
+| `make ci-smoke` | runs that image's `redlib --version` offline and checks its `APP_VERSION` |
 | `make test-live` | the `#[ignore]`d tests that call live Reddit, serially; gates nothing |
 | `make devkit-sync` | bumps the devkit pin (`.devkit-rev`); any `make` materializes `devkit/` at it |
 | `make help` | every target |
 
 ## Architecture
 
-One Rust binary (hyper server, `src/main.rs` router) that proxies Reddit's JSON API and media, renders HTML with askama templates, and serves every static asset compiled into the binary. In-memory caches sit in front of Reddit (a stale-while-revalidate JSON cache, a rendered-post cache), saved posts live in SQLite, and an OAuth bootstrap must succeed before the listener opens. The full map, with the rules that keep it working, is [`AGENTS.md`](AGENTS.md#architecture).
+One Rust binary (hyper server, `src/main.rs` router) that reads Reddit through its Android app's GraphQL API (the JSON API is the fallback), proxies its media, renders HTML with askama templates, and serves every static asset compiled into the binary. In-memory caches sit in front of Reddit (a stale-while-revalidate JSON cache, a rendered-post cache), saved posts, thread visits and the app identity Reddit sees live in SQLite, and an OAuth bootstrap must succeed before the listener opens. The full map, with the rules that keep it working, is [`AGENTS.md`](AGENTS.md#architecture).
 
 ## Deployment
 
@@ -196,9 +200,24 @@ This fork runs one instance, so it carries one deployment path; upstream's recip
 - **Image:** the publisher host's `devkit-publish@redlib.timer` runs `make publish` (`devkit/bin/publish.sh`): at most once per 3 h window it runs every plan job at the new `main` (`devkit/bin/check_tree.sh`); a red `main` files a `main-red` issue and ships nothing. When `main` is green and changed an image input, it builds `ghcr.io/kashhq/redlib` at `main`, runs `make ci-smoke` on it, pushes `sha-<7>` and `latest`, and creates the git tag `ship-<YYYY-MM-DD>-<sha7>`. Nothing is published from a Mac or by hand. The bare `<sha7>` is the image's `APP_VERSION`, its OCI version label and the version in the page footer.
 - **Stack:** the compose file lives with the deployment, not here; the NAS's `deploy.sh update` timer pulls `latest`. Instance settings are env vars there. The owner's deployment is documented in the homelab repo (`stacks/redlib/README.md`).
 
+## What is different from upstream
+
+| Area | Upstream | This fork |
+|---|---|---|
+| Reading Reddit | The JSON API, which refuses anonymous tokens since 2026-10-29 | The Android app's GraphQL API first, the JSON API as fallback |
+| Identity shown to Reddit | A new random device per token, headers shuffled | One lasting app install, with the app's own TLS and header order |
+| Layout and themes | Card, clean and compact layouts, 18 themes | One dense old.reddit-style layout, 8 themes with checked contrast |
+| Reading aids | Settings and subscriptions in cookies | Also saved posts, new-comment marks and named feeds, kept on the server |
+| Speed | Waits on Reddit for expired pages | Shows a recent copy while it refreshes, fetches in parallel, prefetches on hover or touch |
+| Phone | Installable web app | Also a bottom tab bar and offline reading |
+| Removed here | RSS feeds, `/info.yaml`, the encoded settings export, `LIBREDDIT_*` names | The settings restore link stays |
+| Shipping | GitHub Actions; many deployment recipes | One image, built from `main` on a publisher host |
+
+The reasons and details are in [`docs/fork.md`](docs/fork.md).
+
 ## Tracking upstream
 
-This is a hard fork of [redlib-org/redlib](https://github.com/redlib-org/redlib) (fork point, sync cadence and policy in [`docs/fork.md`](docs/fork.md)). Add the remote once per clone:
+This is not a hard fork: upstream's commits and useful open PRs are brought in as they come, unless they touch something in the table above that differs on purpose. They are cherry-picked or ported by hand, because the two trees have moved too far apart to merge. `make upstream-review` lists what is new; the policy and the log of what was taken are in [`docs/fork.md`](docs/fork.md#upstream-sync). To look yourself, add the remote once per clone:
 
 ```bash
 git remote add upstream https://github.com/redlib-org/redlib.git
@@ -225,7 +244,7 @@ REDLIB_DEFAULT_SHOW_NSFW=on redlib
 ```
 
 ```bash
-REDLIB_DEFAULT_WIDE=on REDLIB_DEFAULT_THEME=dark redlib -r
+REDLIB_DEFAULT_WIDE=on REDLIB_DEFAULT_THEME=paper redlib
 ```
 
 You can also configure Redlib with a configuration file named `redlib.toml`. For example:
@@ -260,33 +279,36 @@ Assign a default value for each instance-specific setting by passing environment
 | `BANNER`                  | String          | (empty)                | Allows the server to set a banner to be displayed. Currently this is displayed on the instance info page. |
 | `ROBOTS_DISABLE_INDEXING` | `["on", "off"]` | `off`                  | Disables indexing of the instance by search engines.                                                      |
 | `PUSHSHIFT_FRONTEND`      | String          | `undelete.pullpush.io` | Allows the server to set the Pushshift frontend to be used with "removed" links.                          |
-| `PORT`                    | Integer 0-65535 | `8080`                 | The **internal** port Redlib listens on.                                                                  |
+
+The port is `PORT`, without the prefix (or `--port`).
 
 ## Default user settings
 
 Assign a default value for each user-modifiable setting by passing environment variables to Redlib in the format `REDLIB_DEFAULT_{Y}`. Replace `{Y}` with the setting name (see list below) in capital letters.
 
-| Name                                | Possible values                                                                                                                                                                                                                 | Default value |
-|-------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------|
-| `THEME`                             | `["system", "light", "dark", "black", "dracula", "nord", "laserwave", "violet", "gold", "rosebox", "gruvboxdark", "gruvboxlight", "tokyoNight", "icebergDark", "doomone", "libredditBlack", "libredditDark", "libredditLight"]` | `system`      |
-| `FRONT_PAGE`                        | `["default", "popular", "all"]`                                                                                                                                                                                                 | `default`     |
-| `LAYOUT`                            | `["card", "clean", "compact"]`                                                                                                                                                                                                  | `card`        |
-| `WIDE`                              | `["on", "off"]`                                                                                                                                                                                                                 | `off`         |
-| `POST_SORT`                         | `["hot", "new", "top", "rising", "controversial"]`                                                                                                                                                                              | `hot`         |
-| `COMMENT_SORT`                      | `["confidence", "top", "new", "controversial", "old"]`                                                                                                                                                                          | `confidence`  |
-| `BLUR_SPOILER`                      | `["on", "off"]`                                                                                                                                                                                                                 | `off`         |
-| `SHOW_NSFW`                         | `["on", "off"]`                                                                                                                                                                                                                 | `off`         |
-| `BLUR_NSFW`                         | `["on", "off"]`                                                                                                                                                                                                                 | `off`         |
-| `USE_HLS`                           | `["on", "off"]`                                                                                                                                                                                                                 | `off`         |
-| `HIDE_HLS_NOTIFICATION`             | `["on", "off"]`                                                                                                                                                                                                                 | `off`         |
-| `AUTOPLAY_VIDEOS`                   | `["on", "off"]`                                                                                                                                                                                                                 | `off`         |
-| `SUBSCRIPTIONS`                     | `+`-delimited list of subreddits (`sub1+sub2+sub3+...`)                                                                                                                                                                         | _(none)_      |
-| `HIDE_AWARDS`                       | `["on", "off"]`                                                                                                                                                                                                                 | `off`         |
-| `DISABLE_VISIT_REDDIT_CONFIRMATION` | `["on", "off"]`                                                                                                                                                                                                                 | `off`         |
-| `HIDE_SCORE`                        | `["on", "off"]`                                                                                                                                                                                                                 | `off`         |
-| `HIDE_SIDEBAR_AND_SUMMARY`          | `["on", "off"]`                                                                                                                                                                                                                 | `off`         |
-| `FIXED_NAVBAR`                      | `["on", "off"]`                                                                                                                                                                                                                 | `on`          |
-| `REMOVE_DEFAULT_FEEDS`              | `["on", "off"]`                                                                                                                                                                                                                 | `off`         |
+| Name                                | Possible values                                                                           | Default value |
+|-------------------------------------|-------------------------------------------------------------------------------------------|---------------|
+| `THEME`                             | `["system", "light", "paper", "amber", "arctic", "carbon", "midnight", "plum", "violet"]` | `system`      |
+| `FRONT_PAGE`                        | `["default", "popular", "all"]`                                                           | `default`     |
+| `LAYOUT`                            | `oldreddit` (the only maintained layout)                                                  | `oldreddit`   |
+| `WIDE`                              | `["on", "off"]`                                                                           | `off`         |
+| `POST_SORT`                         | `["hot", "new", "top", "rising", "controversial"]`                                        | `hot`         |
+| `COMMENT_SORT`                      | `["confidence", "top", "new", "controversial", "old"]`                                    | `confidence`  |
+| `BLUR_SPOILER`                      | `["on", "off"]`                                                                           | `off`         |
+| `SHOW_NSFW`                         | `["on", "off"]`                                                                           | `off`         |
+| `BLUR_NSFW`                         | `["on", "off"]`                                                                           | `off`         |
+| `USE_HLS`                           | `["on", "off"]`                                                                           | `off`         |
+| `HIDE_HLS_NOTIFICATION`             | `["on", "off"]`                                                                           | `off`         |
+| `SUBSCRIPTIONS`                     | `+`-delimited list of subreddits (`sub1+sub2+sub3+...`)                                   | _(none)_      |
+| `FILTERS`                           | `+`-delimited list of subreddits to hide                                                  | _(none)_      |
+| `FEEDS`                             | `Name:sub1+sub2\|Name2:sub3`: named feeds at `/f/<name>`, in this order                   | _(none)_      |
+| `HIDE_AWARDS`                       | `["on", "off"]`                                                                           | `off`         |
+| `DISABLE_VISIT_REDDIT_CONFIRMATION` | `["on", "off"]`                                                                           | `off`         |
+| `HIDE_SCORE`                        | `["on", "off"]`                                                                           | `off`         |
+| `HIDE_SIDEBAR_AND_SUMMARY`          | `["on", "off"]`                                                                           | `off`         |
+| `REMOVE_DEFAULT_FEEDS`              | `["on", "off"]`                                                                           | `off`         |
+
+Autoplay, the fixed navbar and video quality have no instance default; set them on the settings page. `FEEDS` is instance configuration, not a user setting.
 
 ## Forward Proxies
 
