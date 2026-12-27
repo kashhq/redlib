@@ -145,7 +145,7 @@ impl SearchSort {
 		}
 	}
 
-	/// A multireddit is served by search, which cannot sort by rising or controversial: those
+	/// A multireddit and r/all are served by search, which cannot sort by rising or controversial: those
 	/// (and `best`) read as hot.
 	fn for_feed(sort: Sort) -> Self {
 		match sort {
@@ -153,7 +153,7 @@ impl SearchSort {
 			Sort::New => Self::New,
 			Sort::Top => Self::Top,
 			Sort::Rising | Sort::Controversial | Sort::Best => {
-				debug!("[source] multireddit sort {sort:?} is not searchable; serving hot");
+				debug!("[source] feed sort {sort:?} is not searchable; serving hot");
 				Self::Hot
 			}
 		}
@@ -174,6 +174,18 @@ pub(crate) struct SearchPage {
 	pub sort: SearchSort,
 	pub range: Option<Range>,
 	pub after: Option<String>,
+}
+
+impl SearchPage {
+	/// A feed's page, for a feed that is served by search.
+	fn for_feed(page: Page) -> Self {
+		Self {
+			sort: SearchSort::for_feed(page.sort),
+			// REST's default range for a top listing
+			range: page.range.or((page.sort == Sort::Top).then_some(Range::Day)),
+			after: page.after,
+		}
+	}
 }
 
 /// A duplicates listing's sort. GetDuplicatePosts takes none, so the plan sorts locally.
@@ -197,7 +209,8 @@ pub(crate) enum Resource {
 		page: Page,
 	},
 	Popular(Page),
-	All(Page),
+	/// r/all, which GraphQL serves by search.
+	All(SearchPage),
 	/// `a+b+…`, the front page of subscriptions included.
 	Multi {
 		subs: Vec<String>,
@@ -342,16 +355,11 @@ fn listing(sub: &str, sort: &str, query: &Query) -> Option<Resource> {
 	}
 	Some(match subs.as_slice() {
 		["popular"] => Resource::Popular(page),
-		["all"] => Resource::All(page),
+		["all"] => Resource::All(SearchPage::for_feed(page)),
 		[one] => Resource::SubredditListing { sub: (*one).to_string(), page },
 		many => Resource::Multi {
 			subs: many.iter().map(|s| (*s).to_string()).collect(),
-			page: SearchPage {
-				sort: SearchSort::for_feed(page.sort),
-				// REST's default range for a top listing
-				range: page.range.or((page.sort == Sort::Top).then_some(Range::Day)),
-				after: page.after,
-			},
+			page: SearchPage::for_feed(page),
 		},
 	})
 }
@@ -492,7 +500,9 @@ pub(crate) mod tests {
 			parse("/r/popular/rising.json?&raw_json=1&geo_filter=GLOBAL"),
 			Resource::Popular(page(Sort::Rising, None, None))
 		);
-		assert_eq!(parse("/r/all/new.json"), Resource::All(page(Sort::New, None, None)));
+		let all = |sort, range| Resource::All(SearchPage { sort, range, after: None });
+		assert_eq!(parse("/r/all/new.json"), all(SearchSort::New, None));
+		assert_eq!(parse("/r/all/top.json"), all(SearchSort::Top, Some(Range::Day)));
 		for other in ["/r/pics/gilded.json", "/r/random/hot.json", "/r/pi cs/hot.json"] {
 			assert_eq!(parse(other), Resource::Other, "{other}");
 		}
