@@ -8,7 +8,7 @@ use crate::config::get_setting;
 use crate::media::{GalleryMedia, Media};
 use crate::rewrite::{format_url, rewrite_urls};
 use crate::sources::json;
-use crate::utils::{format_num, time, to_absolute_url, val};
+use crate::utils::{format_num, time, val};
 use askama::Template;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -377,20 +377,6 @@ fn build_post(post: &Value, body: String) -> Post {
 		viewed: false,
 		new_comments: 0,
 	}
-}
-
-/// Returns the absolute URL of a post, as needed by RSS feeds
-pub fn get_post_url(post: &Post) -> String {
-	match post.post_type.as_str() {
-		"image" | "gallery" | "gif" | "video" => return to_absolute_url(&post.permalink),
-		_ => {}
-	}
-
-	if let Some(out_url) = &post.out_url {
-		return if out_url.starts_with("/r/") { to_absolute_url(out_url) } else { out_url.clone() };
-	}
-
-	to_absolute_url(&post.permalink)
 }
 
 #[cfg(test)]

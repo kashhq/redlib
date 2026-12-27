@@ -362,3 +362,9 @@ Decision: one `build_post` under `listed_post` (a listing, honours `hide_score`)
 Gotchas: `rewrite_emotes` was dead, since comments from GraphQL never carry `media_metadata` (posts do; the `/emote` proxy stays for cached pages). `determine_compressor` was memoized without a bound on a header the client chooses.
 Checked: 249 pages rendered offline by the old and new code from the same data, byte-identical but for the version.
 Consequence: half the lines cannot go with the same behaviour; going further means dropping features, not rewriting them.
+
+## 2026-12-26 — RSS, /info.yaml, the settings code and LIBREDDIT_* names removed
+Why: the owner uses none of them, and they brought 17 crates, two of them unmaintained: `bincode` (RUSTSEC-2025-0141, issue #82) and `unsafe-libyaml` (RUSTSEC-2024-0449, issue #83).
+Decision: removed with everything only they used: `FULL_URL`, `copy.js`, `rss`, `serde_yaml`, `bincode`, `base2048`. #82 asked that codes from older releases keep restoring; the owner chose removal, so they no longer do.
+Kept, by the owner's choice: duplicates, wikis, `redlib.toml`, HLS and the REST fallback. The settings restore link does the export's job. `/info`, `/info.json` and `/info.txt` stay.
+Consequence: an instance configured with `LIBREDDIT_*` starts on the defaults without a warning; ours uses only `REDLIB_*`.

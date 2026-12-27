@@ -547,11 +547,6 @@ aside {
 #user_subscription,
 #sub_filter,
 #user_filter,
-#sub_rss,
-#user_rss {
-    margin-top: 20px;
-}
-
 #multisub {
     margin-bottom: 20px;
 }
@@ -559,22 +554,14 @@ aside {
 .subscribe,
 .unsubscribe,
 .filter,
-.unfilter,
-.copy,
-.import {
+.unfilter {
     padding: 10px 20px;
     border-radius: 5px;
     cursor: pointer;
 }
 
-.copy,
-.import {
-    margin: 5px;
-}
 .subscribe,
-.filter,
-.copy,
-.import {
+.filter {
     color: var(--foreground);
     background-color: var(--accent);
 }

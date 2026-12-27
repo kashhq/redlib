@@ -97,7 +97,7 @@ fn front_page_sub(front_page: &str, subscribed: &str) -> String {
 /// A listing's sort: the path's (`/r/<sub>/<sort>`, or `/<sort>` on the front page), else the
 /// `post_sort` preference (cookie, then `REDLIB_DEFAULT_POST_SORT`: reading the cookie alone
 /// ignored the instance default until settings were saved, upstream #521), else `hot`. Used by
-/// `community` and `subreddit_rss::rss`.
+/// `community`.
 pub fn listing_sort(req: &Request<Body>) -> String {
 	req.param("sort").or_else(|| req.param("id")).unwrap_or_else(|| {
 		let preferred = setting(req, "post_sort");
