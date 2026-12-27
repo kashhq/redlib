@@ -10,13 +10,10 @@ use crate::rewrite::{format_url, rewrite_urls};
 use crate::sources::json;
 use crate::utils::{format_num, time, to_absolute_url, val};
 use askama::Template;
-use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::str::FromStr;
 
 /// Post flair with content, background color and foreground color
-#[derive(Serialize)]
 pub struct Flair {
 	pub flair_parts: Vec<FlairPart>,
 	pub text: String,
@@ -25,7 +22,7 @@ pub struct Flair {
 }
 
 /// Part of flair, either emoji or text
-#[derive(Clone, Serialize)]
+#[derive(Clone)]
 pub struct FlairPart {
 	pub flair_part_type: String,
 	pub value: String,
@@ -33,48 +30,37 @@ pub struct FlairPart {
 
 impl FlairPart {
 	pub fn parse(flair_type: &str, rich_flair: Option<&Vec<Value>>, text_flair: Option<&str>) -> Vec<Self> {
-		// Parse type of flair
-		match flair_type {
-			// If flair contains emojis and text
-			"richtext" => match rich_flair {
-				Some(rich) => rich
-					.iter()
-					// For each part of the flair, extract text and emojis
-					.map(|part| {
-						let value = |name: &str| part[name].as_str().unwrap_or_default();
-						Self {
-							flair_part_type: value("e").to_string(),
-							value: match value("e") {
-								"text" => value("t").to_string(),
-								"emoji" => format_url(value("u")),
-								_ => String::new(),
-							},
-						}
-					})
-					.collect::<Vec<Self>>(),
-				None => Vec::new(),
-			},
-			// If flair contains only text
-			"text" => match text_flair {
-				Some(text) => vec![Self {
-					flair_part_type: "text".to_string(),
-					value: text.to_string(),
-				}],
-				None => Vec::new(),
-			},
+		match (flair_type, rich_flair, text_flair) {
+			// Emoji and text parts
+			("richtext", Some(parts), _) => parts
+				.iter()
+				.map(|part| {
+					let value = |name: &str| part[name].as_str().unwrap_or_default();
+					Self {
+						flair_part_type: value("e").to_string(),
+						value: match value("e") {
+							"text" => value("t").to_string(),
+							"emoji" => format_url(value("u")),
+							_ => String::new(),
+						},
+					}
+				})
+				.collect(),
+			("text", _, Some(text)) => vec![Self {
+				flair_part_type: "text".to_string(),
+				value: text.to_string(),
+			}],
 			_ => Vec::new(),
 		}
 	}
 }
 
-#[derive(Serialize)]
 pub struct Author {
 	pub name: String,
 	pub flair: Flair,
 	pub distinguished: String,
 }
 
-#[derive(Serialize)]
 pub struct Poll {
 	pub poll_options: Vec<PollOption>,
 	pub voting_end_timestamp: (String, String),
@@ -102,7 +88,6 @@ impl Poll {
 	}
 }
 
-#[derive(Serialize)]
 pub struct PollOption {
 	pub id: u64,
 	pub text: String,
@@ -132,7 +117,6 @@ impl PollOption {
 }
 
 /// Post flags with NSFW and stickied
-#[derive(Serialize)]
 pub struct Flags {
 	pub spoiler: bool,
 	pub nsfw: bool,
@@ -140,7 +124,6 @@ pub struct Flags {
 }
 
 /// Post containing content, metadata and media
-#[derive(Serialize)]
 pub struct Post {
 	pub id: String,
 	pub title: String,
@@ -165,30 +148,21 @@ pub struct Post {
 	pub comments: (String, String),
 	pub num_comments: i64,
 	pub gallery: Vec<GalleryMedia>,
-	pub awards: Awards,
+	pub awards: Vec<Award>,
 	pub nsfw: bool,
 	pub out_url: Option<String>,
 	pub ws_url: String,
-	#[serde(skip)]
 	pub is_saved: bool,
 	/// Whether the reader opened this thread before, and how many comments it gained since. Set on
 	/// listings by `visits::mark_viewed`.
-	#[serde(skip)]
 	pub viewed: bool,
-	#[serde(skip)]
 	pub new_comments: i64,
 }
 
 impl Post {
 	/// Fetch posts of a user or subreddit and return a vector of posts and the "after" value
 	pub async fn fetch(path: &str, quarantine: bool) -> Result<(Vec<Self>, String), String> {
-		// Send a request to the url
-		let res = match json(path.to_string(), quarantine).await {
-			// If success, receive JSON in response
-			Ok(response) => response,
-			// If the Reddit API returns an error, exit this function
-			Err(msg) => return Err(msg),
-		};
+		let res = json(path.to_string(), quarantine).await?;
 
 		// Fetch the list of posts from the JSON response
 		// No `children` at all (an empty listing still has `[]`): Reddit sent something else to
@@ -197,102 +171,7 @@ impl Post {
 			return Err(distrust_listing(path, quarantine, &res).await);
 		};
 
-		let mut posts: Vec<Self> = Vec::new();
-
-		// For each post from posts list
-		for post in post_list {
-			let data = &post["data"];
-
-			let (rel_time, created) = time(data["created_utc"].as_f64().unwrap_or_default());
-			let created_ts = data["created_utc"].as_f64().unwrap_or_default().round() as u64;
-			let score = data["score"].as_i64().unwrap_or_default();
-			let ratio: f64 = data["upvote_ratio"].as_f64().unwrap_or(1.0) * 100.0;
-			let title = val(post, "title");
-
-			// Determine the type of media along with the media URL
-			let (post_type, media, gallery) = Media::parse(data).await;
-			let awards = Awards::parse(&data["all_awardings"]);
-
-			// selftext_html is set for text posts when browsing.
-			let mut body = rewrite_urls(&val(post, "selftext_html"));
-			if body.is_empty() {
-				body = rewrite_urls(&val(post, "body_html"));
-			}
-
-			posts.push(Self {
-				id: val(post, "id"),
-				title,
-				community: val(post, "subreddit"),
-				body,
-				author: Author {
-					name: val(post, "author"),
-					flair: Flair {
-						flair_parts: FlairPart::parse(
-							data["author_flair_type"].as_str().unwrap_or_default(),
-							data["author_flair_richtext"].as_array(),
-							data["author_flair_text"].as_str(),
-						),
-						text: val(post, "link_flair_text"),
-						background_color: val(post, "author_flair_background_color"),
-						foreground_color: val(post, "author_flair_text_color"),
-					},
-					distinguished: val(post, "distinguished"),
-				},
-				score: if data["hide_score"].as_bool().unwrap_or_default() {
-					("\u{2022}".to_string(), "Hidden".to_string())
-				} else {
-					format_num(score)
-				},
-				upvote_ratio: ratio as i64,
-				post_type,
-				thumbnail: Media {
-					url: format_url(val(post, "thumbnail").as_str()),
-					alt_url: String::new(),
-					width: data["thumbnail_width"].as_i64().unwrap_or_default(),
-					height: data["thumbnail_height"].as_i64().unwrap_or_default(),
-					poster: String::new(),
-					download_name: String::new(),
-				},
-				media,
-				domain: val(post, "domain"),
-				flair: Flair {
-					flair_parts: FlairPart::parse(
-						data["link_flair_type"].as_str().unwrap_or_default(),
-						data["link_flair_richtext"].as_array(),
-						data["link_flair_text"].as_str(),
-					),
-					text: val(post, "link_flair_text"),
-					background_color: val(post, "link_flair_background_color"),
-					foreground_color: if val(post, "link_flair_text_color") == "dark" {
-						"black".to_string()
-					} else {
-						"white".to_string()
-					},
-				},
-				flags: Flags {
-					spoiler: data["spoiler"].as_bool().unwrap_or_default(),
-					nsfw: data["over_18"].as_bool().unwrap_or_default(),
-					stickied: data["stickied"].as_bool().unwrap_or_default() || data["pinned"].as_bool().unwrap_or_default(),
-				},
-				permalink: val(post, "permalink"),
-				link_title: val(post, "link_title"),
-				poll: Poll::parse(&data["poll_data"]),
-				rel_time,
-				created,
-				created_ts,
-				num_duplicates: post["data"]["num_duplicates"].as_u64().unwrap_or(0),
-				comments: format_num(data["num_comments"].as_i64().unwrap_or_default()),
-				num_comments: data["num_comments"].as_i64().unwrap_or_default(),
-				gallery,
-				awards,
-				nsfw: post["data"]["over_18"].as_bool().unwrap_or_default(),
-				ws_url: val(post, "websocket_url"),
-				out_url: post["data"]["url_overridden_by_dest"].as_str().map(|a| a.to_string()),
-				is_saved: false,
-				viewed: false,
-				new_comments: 0,
-			});
-		}
+		let posts = post_list.iter().map(listed_post).collect();
 		Ok((posts, res["data"]["after"].as_str().unwrap_or_default().to_string()))
 	}
 }
@@ -315,7 +194,7 @@ pub struct Comment {
 	pub edited: (String, String),
 	pub replies: Vec<Comment>,
 	pub highlighted: bool,
-	pub awards: Awards,
+	pub awards: Vec<Award>,
 	pub collapsed: bool,
 	pub is_filtered: bool,
 	/// Posted since the reader's previous visit (`CommentContext::new_since`).
@@ -329,57 +208,22 @@ pub struct Comment {
 	pub hide_awards: bool,
 }
 
-#[derive(Default, Clone, Serialize)]
+#[derive(Clone)]
 pub struct Award {
 	pub name: String,
 	pub icon_url: String,
-	pub description: String,
 	pub count: i64,
 }
 
-impl std::fmt::Display for Award {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		write!(f, "{} {} {}", self.name, self.icon_url, self.description)
-	}
-}
-
-#[derive(Serialize)]
-pub struct Awards(pub Vec<Award>);
-
-impl std::ops::Deref for Awards {
-	type Target = Vec<Award>;
-
-	fn deref(&self) -> &Self::Target {
-		&self.0
-	}
-}
-
-impl std::fmt::Display for Awards {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		self.iter().try_fold((), |_, award| writeln!(f, "{award}"))
-	}
-}
-
-impl Awards {
-	/// Convert Reddit awards JSON to Awards struct
-	pub fn parse(items: &Value) -> Self {
-		let parsed = items.as_array().unwrap_or(&Vec::new()).iter().fold(Vec::new(), |mut awards, item| {
-			let name = item["name"].as_str().unwrap_or_default().to_string();
-			let icon_url = format_url(item["resized_icons"][0]["url"].as_str().unwrap_or_default());
-			let description = item["description"].as_str().unwrap_or_default().to_string();
-			let count: i64 = i64::from_str(&item["count"].to_string()).unwrap_or(1);
-
-			awards.push(Award {
-				name,
-				icon_url,
-				description,
-				count,
-			});
-
-			awards
-		});
-
-		Self(parsed)
+impl Award {
+	/// Reddit's `all_awardings`.
+	pub fn parse(items: &Value) -> Vec<Self> {
+		let award = |item: &Value| Self {
+			name: item["name"].as_str().unwrap_or_default().to_string(),
+			icon_url: format_url(item["resized_icons"][0]["url"].as_str().unwrap_or_default()),
+			count: item["count"].as_i64().unwrap_or(1),
+		};
+		items.as_array().into_iter().flatten().map(award).collect()
 	}
 }
 
@@ -403,7 +247,6 @@ pub struct Subreddit {
 	pub title: String,
 	pub description: String,
 	pub info: String,
-	// pub moderators: Vec<String>,
 	pub icon: String,
 	pub members: (String, String),
 	pub active: (String, String),
@@ -418,59 +261,53 @@ pub struct Subreddit {
 /// The first value of the return tuple is the number of posts filtered. The
 /// second return value is `true` if all posts were filtered.
 pub fn filter_posts(posts: &mut Vec<Post>, filters: &HashSet<String>) -> (u64, bool) {
-	// This is the length of the Vec<Post> prior to applying the filter.
-	let lb: u64 = posts.len().try_into().unwrap_or(0);
-
-	if posts.is_empty() {
-		(0, false)
-	} else {
-		posts.retain(|p| !(filters.contains(&p.community) || filters.contains(&["u_", &p.author.name].concat())));
-
-		// Get the length of the Vec<Post> after applying the filter.
-		// If lb > la, then at least one post was removed.
-		let la: u64 = posts.len().try_into().unwrap_or(0);
-
-		(lb - la, posts.is_empty())
-	}
+	let before = posts.len();
+	posts.retain(|p| !(filters.contains(&p.community) || filters.contains(&["u_", &p.author.name].concat())));
+	((before - posts.len()) as u64, before > 0 && posts.is_empty())
 }
 
-/// Creates a [`Post`] from a provided JSON.
-pub async fn parse_post(post: &Value) -> Post {
-	// Grab UTC time as unix timestamp
-	let (rel_time, created) = time(post["data"]["created_utc"].as_f64().unwrap_or_default());
-	// Parse post score and upvote ratio
-	let score = post["data"]["score"].as_i64().unwrap_or_default();
-	let ratio: f64 = post["data"]["upvote_ratio"].as_f64().unwrap_or(1.0) * 100.0;
+/// A post on a listing. A profile's comments are listed too: they have `body_html`, not
+/// `selftext_html`.
+fn listed_post(post: &Value) -> Post {
+	let mut body = rewrite_urls(&val(post, "selftext_html"));
+	if body.is_empty() {
+		body = rewrite_urls(&val(post, "body_html"));
+	}
+	let mut listed = build_post(post, body);
+	if post["data"]["hide_score"] == true {
+		listed.score = ("\u{2022}".to_string(), "Hidden".to_string());
+	}
+	listed
+}
 
-	// Determine the type of media along with the media URL
-	let (post_type, media, gallery) = Media::parse(&post["data"]).await;
-
-	let created_ts = post["data"]["created_utc"].as_f64().unwrap_or_default().round() as u64;
-
-	let awards: Awards = Awards::parse(&post["data"]["all_awardings"]);
-
-	let permalink = val(post, "permalink");
-
-	let poll = Poll::parse(&post["data"]["poll_data"]);
-
+/// The post of a thread page: its body also says when a moderator removed it, and renders fenced
+/// code, which `selftext_html` does not.
+pub fn parse_post(post: &Value) -> Post {
+	let selftext = val(post, "selftext");
 	let body = if val(post, "removed_by_category") == "moderator" {
 		format!(
-			"<div class=\"md\"><p>[removed] — <a href=\"https://{}{permalink}\">view removed post</a></p></div>",
+			"<div class=\"md\"><p>[removed] — <a href=\"https://{}{}\">view removed post</a></p></div>",
 			get_setting("REDLIB_PUSHSHIFT_FRONTEND").unwrap_or_else(|| String::from(crate::config::DEFAULT_PUSHSHIFT_FRONTEND)),
+			val(post, "permalink"),
 		)
+	} else if selftext.contains("```") {
+		let mut html_output = String::new();
+		pulldown_cmark::html::push_html(&mut html_output, pulldown_cmark::Parser::new(&selftext));
+		rewrite_urls(&html_output)
 	} else {
-		let selftext = val(post, "selftext");
-		if selftext.contains("```") {
-			let mut html_output = String::new();
-			let parser = pulldown_cmark::Parser::new(&selftext);
-			pulldown_cmark::html::push_html(&mut html_output, parser);
-			rewrite_urls(&html_output)
-		} else {
-			rewrite_urls(&val(post, "selftext_html"))
-		}
+		rewrite_urls(&val(post, "selftext_html"))
 	};
+	build_post(post, body)
+}
 
-	// Build a post using data parsed from Reddit post API
+/// Everything about a post but its body, which listings and threads read differently.
+fn build_post(post: &Value, body: String) -> Post {
+	let data = &post["data"];
+	let flag = |name: &str| data[name].as_bool().unwrap_or_default();
+	let int = |name: &str| data[name].as_i64().unwrap_or_default();
+	let created_utc = data["created_utc"].as_f64().unwrap_or_default();
+	let (rel_time, created) = time(created_utc);
+	let (post_type, media, gallery) = Media::parse(data);
 	Post {
 		id: val(post, "id"),
 		title: val(post, "title"),
@@ -480,9 +317,9 @@ pub async fn parse_post(post: &Value) -> Post {
 			name: val(post, "author"),
 			flair: Flair {
 				flair_parts: FlairPart::parse(
-					post["data"]["author_flair_type"].as_str().unwrap_or_default(),
-					post["data"]["author_flair_richtext"].as_array(),
-					post["data"]["author_flair_text"].as_str(),
+					data["author_flair_type"].as_str().unwrap_or_default(),
+					data["author_flair_richtext"].as_array(),
+					data["author_flair_text"].as_str(),
 				),
 				text: val(post, "link_flair_text"),
 				background_color: val(post, "author_flair_background_color"),
@@ -490,26 +327,26 @@ pub async fn parse_post(post: &Value) -> Post {
 			},
 			distinguished: val(post, "distinguished"),
 		},
-		permalink,
+		permalink: val(post, "permalink"),
 		link_title: val(post, "link_title"),
-		poll,
-		score: format_num(score),
-		upvote_ratio: ratio as i64,
+		poll: Poll::parse(&data["poll_data"]),
+		score: format_num(int("score")),
+		upvote_ratio: (data["upvote_ratio"].as_f64().unwrap_or(1.0) * 100.0) as i64,
 		post_type,
 		media,
 		thumbnail: Media {
 			url: format_url(val(post, "thumbnail").as_str()),
 			alt_url: String::new(),
-			width: post["data"]["thumbnail_width"].as_i64().unwrap_or_default(),
-			height: post["data"]["thumbnail_height"].as_i64().unwrap_or_default(),
+			width: int("thumbnail_width"),
+			height: int("thumbnail_height"),
 			poster: String::new(),
 			download_name: String::new(),
 		},
 		flair: Flair {
 			flair_parts: FlairPart::parse(
-				post["data"]["link_flair_type"].as_str().unwrap_or_default(),
-				post["data"]["link_flair_richtext"].as_array(),
-				post["data"]["link_flair_text"].as_str(),
+				data["link_flair_type"].as_str().unwrap_or_default(),
+				data["link_flair_richtext"].as_array(),
+				data["link_flair_text"].as_str(),
 			),
 			text: val(post, "link_flair_text"),
 			background_color: val(post, "link_flair_background_color"),
@@ -520,22 +357,22 @@ pub async fn parse_post(post: &Value) -> Post {
 			},
 		},
 		flags: Flags {
-			spoiler: post["data"]["spoiler"].as_bool().unwrap_or_default(),
-			nsfw: post["data"]["over_18"].as_bool().unwrap_or_default(),
-			stickied: post["data"]["stickied"].as_bool().unwrap_or_default() || post["data"]["pinned"].as_bool().unwrap_or(false),
+			spoiler: flag("spoiler"),
+			nsfw: flag("over_18"),
+			stickied: flag("stickied") || flag("pinned"),
 		},
 		domain: val(post, "domain"),
 		rel_time,
 		created,
-		created_ts,
-		num_duplicates: post["data"]["num_duplicates"].as_u64().unwrap_or(0),
-		comments: format_num(post["data"]["num_comments"].as_i64().unwrap_or_default()),
-		num_comments: post["data"]["num_comments"].as_i64().unwrap_or_default(),
+		created_ts: created_utc.round() as u64,
+		num_duplicates: data["num_duplicates"].as_u64().unwrap_or(0),
+		comments: format_num(int("num_comments")),
+		num_comments: int("num_comments"),
 		gallery,
-		awards,
-		nsfw: post["data"]["over_18"].as_bool().unwrap_or_default(),
+		awards: Award::parse(&data["all_awardings"]),
+		nsfw: flag("over_18"),
 		ws_url: val(post, "websocket_url"),
-		out_url: post["data"]["url_overridden_by_dest"].as_str().map(|a| a.to_string()),
+		out_url: data["url_overridden_by_dest"].as_str().map(str::to_string),
 		is_saved: false,
 		viewed: false,
 		new_comments: 0,
@@ -559,6 +396,18 @@ pub fn get_post_url(post: &Post) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use serde_json::json;
+
+	#[test]
+	fn listings_and_threads_read_a_post_differently() {
+		let post = json!({"data": {"score": 5, "hide_score": true, "selftext": "```\nx\n```", "selftext_html": "<p>html</p>", "removed_by_category": null}});
+		let (listed, opened) = (listed_post(&post), parse_post(&post));
+		assert_eq!((listed.score.1.as_str(), opened.score.1.as_str()), ("Hidden", "5"));
+		assert_eq!(listed.body, "<p>html</p>");
+		assert!(opened.body.contains("<pre><code>"), "{}", opened.body);
+		let comment = json!({"data": {"body_html": "<p>a comment</p>"}});
+		assert_eq!(listed_post(&comment).body, "<p>a comment</p>");
+	}
 
 	#[tokio::test(flavor = "multi_thread")]
 	#[ignore = "hits live reddit"]

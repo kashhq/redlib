@@ -4,7 +4,7 @@ use crate::cookie_chain::set_cookie_chain;
 use crate::model::{filter_posts, Post, Subreddit};
 use crate::preferences::{get_filters, setting, Preferences};
 use crate::rewrite::{format_url, rewrite_urls};
-use crate::utils::{catch_random, error, format_num, info, nsfw_landing, param, redirect, template, val, FEEDS};
+use crate::utils::{catch_random, error, format_num, info, nsfw_landing, param, redirect, template, template_with_status, val, FEEDS};
 use crate::visits::mark_viewed;
 use crate::{server::RequestExt, server::ResponseExt, sources::json};
 use askama::Template;
@@ -203,46 +203,32 @@ pub async fn community(req: Request<Body>) -> Result<Response<Body>, String> {
 		return Ok(nsfw_landing(req, req_url).await.unwrap_or_default());
 	}
 
-	match listing {
-		None => Ok(template(&SubredditTemplate {
-			sub,
-			posts: Vec::new(),
-			sort: (sort, param(&path, "t").unwrap_or_default()),
-			ends: (param(&path, "after").unwrap_or_default(), String::new()),
-			prefs: Preferences::new(&req),
-			url,
-			redirect_url,
-			is_filtered: true,
-			all_posts_filtered: false,
-			all_posts_hidden_nsfw: false,
-			no_posts: false,
-			feed,
-		})),
-		Some(Ok((mut posts, after))) => {
+	let is_listed = listing.is_some();
+	match listing.unwrap_or_else(|| Ok(Default::default())) {
+		Ok((mut posts, after)) => {
 			let (_, all_posts_filtered) = filter_posts(&mut posts, &filters);
 			mark_viewed(&mut posts);
-			let no_posts = posts.is_empty();
-			let all_posts_hidden_nsfw = !no_posts && (posts.iter().all(|p| p.flags.nsfw) && setting(&req, "show_nsfw") != "on");
+			let all_posts_hidden_nsfw = !posts.is_empty() && (posts.iter().all(|p| p.flags.nsfw) && setting(&req, "show_nsfw") != "on");
 			if sort == "new" {
 				posts.sort_by_key(|post| std::cmp::Reverse(post.created_ts));
 				posts.sort_by_key(|post| std::cmp::Reverse(post.flags.stickied));
 			}
 			Ok(template(&SubredditTemplate {
 				sub,
+				no_posts: is_listed && posts.is_empty(),
 				posts,
 				sort: (sort, param(&path, "t").unwrap_or_default()),
 				ends: (param(&path, "after").unwrap_or_default(), after),
 				prefs: Preferences::new(&req),
 				url,
 				redirect_url,
-				is_filtered: false,
+				is_filtered,
 				all_posts_filtered,
 				all_posts_hidden_nsfw,
-				no_posts,
 				feed,
 			}))
 		}
-		Some(Err(msg)) => match msg.as_str() {
+		Err(msg) => match msg.as_str() {
 			"quarantined" | "gated" => Ok(quarantine(&req, sub_name, &msg)),
 			"private" => error(req, &format!("r/{sub_name} is a private community")).await,
 			"banned" => error(req, &format!("r/{sub_name} has been banned from Reddit")).await,
@@ -252,19 +238,16 @@ pub async fn community(req: Request<Body>) -> Result<Response<Body>, String> {
 }
 
 pub fn quarantine(req: &Request<Body>, sub: String, restriction: &str) -> Response<Body> {
-	let wall = WallTemplate {
-		title: format!("r/{sub} is {restriction}"),
-		msg: "Please click the button below to continue to this subreddit.".to_string(),
-		url: req.uri().to_string(),
-		sub,
-		prefs: Preferences::new(req),
-	};
-
-	Response::builder()
-		.status(403)
-		.header("content-type", "text/html")
-		.body(wall.render().unwrap_or_default().into())
-		.unwrap_or_default()
+	template_with_status(
+		403,
+		&WallTemplate {
+			title: format!("r/{sub} is {restriction}"),
+			msg: "Please click the button below to continue to this subreddit.".to_string(),
+			url: req.uri().to_string(),
+			sub,
+			prefs: Preferences::new(req),
+		},
+	)
 }
 
 pub async fn add_quarantine_exception(req: Request<Body>) -> Result<Response<Body>, String> {
@@ -443,11 +426,6 @@ pub async fn sidebar(req: Request<Body>) -> Result<Response<Body>, String> {
 		// If success, receive JSON in response
 		Ok(response) => Ok(template(&WikiTemplate {
 			wiki: rewrite_urls(&val(&response, "description_html")),
-			// wiki: format!(
-			// 	"{}<hr><h1>Moderators</h1><br><ul>{}</ul>",
-			// 	rewrite_urls(&val(&response, "description_html"),
-			// 	moderators(&sub, quarantined).await.unwrap_or(vec!["Could not fetch moderators".to_string()]).join(""),
-			// ),
 			sub,
 			page: "Sidebar".to_string(),
 			prefs: Preferences::new(&req),
@@ -462,40 +440,6 @@ pub async fn sidebar(req: Request<Body>) -> Result<Response<Body>, String> {
 		}
 	}
 }
-
-// pub async fn moderators(sub: &str, quarantined: bool) -> Result<Vec<String>, String> {
-// 	// Retrieve and format the html for the moderators list
-// 	Ok(
-// 		moderators_list(sub, quarantined)
-// 			.await?
-// 			.iter()
-// 			.map(|m| format!("<li><a style=\"color: var(--accent)\" href=\"/u/{name}\">{name}</a></li>", name = m))
-// 			.collect(),
-// 	)
-// }
-
-// async fn moderators_list(sub: &str, quarantined: bool) -> Result<Vec<String>, String> {
-// 	// Build the moderator list URL
-// 	let path: String = format!("/r/{}/about/moderators.json?raw_json=1", sub);
-
-// 	// Retrieve response
-// 	json(path, quarantined).await.map(|response| {
-// 		// Traverse json tree and format into list of strings
-// 		response["data"]["children"]
-// 			.as_array()
-// 			.unwrap_or(&Vec::new())
-// 			.iter()
-// 			.filter_map(|moderator| {
-// 				let name = moderator["name"].as_str().unwrap_or_default();
-// 				if name.is_empty() {
-// 					None
-// 				} else {
-// 					Some(name.to_string())
-// 				}
-// 			})
-// 			.collect::<Vec<_>>()
-// 	})
-// }
 
 // SUBREDDIT
 pub async fn subreddit(sub: &str, quarantined: bool) -> Result<Subreddit, String> {
@@ -518,7 +462,6 @@ pub async fn subreddit(sub: &str, quarantined: bool) -> Result<Subreddit, String
 		title: val(&res, "title"),
 		description: val(&res, "public_description"),
 		info: rewrite_urls(&val(&res, "description_html")),
-		// moderators: moderators_list(sub, quarantined).await.unwrap_or_default(),
 		icon: format_url(&icon),
 		members: format_num(members),
 		active: format_num(active),

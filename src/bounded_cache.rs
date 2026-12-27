@@ -1,6 +1,7 @@
 //! A map bounded by the bytes it holds, not by how many entries: a cached Reddit document can be a
 //! few KB or several MB, so an entry count says nothing about memory. Used by `swr_cache` (Reddit
-//! JSON) and `compression` (compressed bodies). Not synchronized: each owner wraps it in a Mutex.
+//! JSON), `compression` (compressed bodies), `post` (rendered pages) and `client` (resolved links).
+//! Not synchronized: each owner wraps it in a Mutex.
 
 use log::{debug, warn};
 use std::collections::HashMap;
@@ -73,6 +74,11 @@ impl<K: Hash + Eq + Clone, V> BoundedCache<K, V> {
 			},
 		);
 		self.evict_to_budget();
+	}
+
+	pub(crate) fn clear(&mut self) {
+		self.entries.clear();
+		self.held = 0;
 	}
 
 	pub(crate) fn remove(&mut self, key: &K) {

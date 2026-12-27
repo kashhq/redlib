@@ -122,33 +122,14 @@ pub async fn find(req: Request<Body>) -> Result<Response<Body>, String> {
 
 	let url = String::from(req.uri().path_and_query().map_or("", |val| val.as_str()));
 
-	match posts {
-		None => Ok(template(&SearchTemplate {
-			posts: Vec::new(),
-			subreddits,
-			sub,
-			params: SearchParams {
-				q: query.replace('"', "&quot;"),
-				sort,
-				t: param(&path, "t").unwrap_or_default(),
-				before: param(&path, "after").unwrap_or_default(),
-				after: String::new(),
-				restrict_sr: param(&path, "restrict_sr").unwrap_or_default(),
-				typed,
-			},
-			prefs: Preferences::new(&req),
-			url,
-			is_filtered,
-			all_posts_filtered: false,
-			all_posts_hidden_nsfw: false,
-			no_posts: false,
-		})),
-		Some(Ok((mut posts, after))) => {
+	let is_listed = posts.is_some();
+	match posts.unwrap_or_else(|| Ok(Default::default())) {
+		Ok((mut posts, after)) => {
 			let (_, all_posts_filtered) = filter_posts(&mut posts, &filters);
 			mark_viewed(&mut posts);
-			let no_posts = posts.is_empty();
-			let all_posts_hidden_nsfw = !no_posts && (posts.iter().all(|p| p.flags.nsfw) && setting(&req, "show_nsfw") != "on");
+			let all_posts_hidden_nsfw = !posts.is_empty() && (posts.iter().all(|p| p.flags.nsfw) && setting(&req, "show_nsfw") != "on");
 			Ok(template(&SearchTemplate {
+				no_posts: is_listed && posts.is_empty(),
 				posts,
 				subreddits,
 				sub,
@@ -163,13 +144,12 @@ pub async fn find(req: Request<Body>) -> Result<Response<Body>, String> {
 				},
 				prefs: Preferences::new(&req),
 				url,
-				is_filtered: false,
+				is_filtered,
 				all_posts_filtered,
 				all_posts_hidden_nsfw,
-				no_posts,
 			}))
 		}
-		Some(Err(msg)) => {
+		Err(msg) => {
 			if msg == "quarantined" || msg == "gated" {
 				let sub = req.param("sub").unwrap_or_default();
 				Ok(quarantine(&req, sub, &msg))

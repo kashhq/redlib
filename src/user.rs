@@ -76,28 +76,14 @@ pub async fn profile(req: Request<Body>) -> Result<Response<Body>, String> {
 		return Ok(nsfw_landing(req, req_url).await.unwrap_or_default());
 	}
 
-	match listed {
-		None => Ok(template(&UserTemplate {
-			user,
-			posts: Vec::new(),
-			sort: (sort, param(&path, "t").unwrap_or_default()),
-			ends: (param(&path, "after").unwrap_or_default(), String::new()),
-			listing,
-			prefs: Preferences::new(&req),
-			url,
-			redirect_url,
-			is_filtered: true,
-			all_posts_filtered: false,
-			all_posts_hidden_nsfw: false,
-			no_posts: false,
-		})),
-		Some(Ok((mut posts, after))) => {
+	match listed.unwrap_or_else(|| Ok(Default::default())) {
+		Ok((mut posts, after)) => {
 			let (_, all_posts_filtered) = filter_posts(&mut posts, &filters);
 			mark_viewed(&mut posts);
-			let no_posts = posts.is_empty();
-			let all_posts_hidden_nsfw = !no_posts && (posts.iter().all(|p| p.flags.nsfw) && setting(&req, "show_nsfw") != "on");
+			let all_posts_hidden_nsfw = !posts.is_empty() && (posts.iter().all(|p| p.flags.nsfw) && setting(&req, "show_nsfw") != "on");
 			Ok(template(&UserTemplate {
 				user,
+				no_posts: !is_filtered && posts.is_empty(),
 				posts,
 				sort: (sort, param(&path, "t").unwrap_or_default()),
 				ends: (param(&path, "after").unwrap_or_default(), after),
@@ -105,14 +91,13 @@ pub async fn profile(req: Request<Body>) -> Result<Response<Body>, String> {
 				prefs: Preferences::new(&req),
 				url,
 				redirect_url,
-				is_filtered: false,
+				is_filtered,
 				all_posts_filtered,
 				all_posts_hidden_nsfw,
-				no_posts,
 			}))
 		}
 		// If there is an error show error page
-		Some(Err(msg)) => error(req, &msg).await,
+		Err(msg) => error(req, &msg).await,
 	}
 }
 

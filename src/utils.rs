@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 #![allow(clippy::cmp_owned)]
 
 use crate::config::{self, get_setting};
@@ -9,7 +8,6 @@ use hyper::{Body, Request, Response};
 use log::{error, warn};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::env;
 use std::string::ToString;
 use std::sync::LazyLock;
 use time::{macros::format_description, Duration, OffsetDateTime};
@@ -75,16 +73,6 @@ pub struct NSFWLandingTemplate {
 
 	/// Request URL.
 	pub url: String,
-}
-
-/// Parser for query params, used in sorting (eg. /r/rust/?sort=hot)
-#[derive(serde::Deserialize)]
-pub struct Params {
-	pub t: Option<String>,
-	pub q: Option<String>,
-	pub sort: Option<String>,
-	pub after: Option<String>,
-	pub before: Option<String>,
 }
 
 //
@@ -214,8 +202,12 @@ pub fn val(j: &Value, k: &str) -> String {
 //
 
 pub fn template(t: &impl Template) -> Response<Body> {
+	template_with_status(200, t)
+}
+
+pub fn template_with_status(status: u16, t: &impl Template) -> Response<Body> {
 	Response::builder()
-		.status(200)
+		.status(status)
 		.header("content-type", "text/html")
 		.body(t.render().unwrap_or_default().into())
 		.unwrap_or_default()
@@ -234,29 +226,23 @@ pub fn redirect(path: &str) -> Response<Body> {
 pub async fn error(req: Request<Body>, msg: &str) -> Result<Response<Body>, String> {
 	error!("Error page rendered: {}", msg.split('|').next().unwrap_or_default());
 	let url = req.uri().to_string();
-	let body = ErrorTemplate {
+	let page = ErrorTemplate {
 		msg: msg.to_string(),
 		prefs: Preferences::new(&req),
 		url,
-	}
-	.render()
-	.unwrap_or_default();
-
-	Ok(Response::builder().status(404).header("content-type", "text/html").body(body.into()).unwrap_or_default())
+	};
+	Ok(template_with_status(404, &page))
 }
 
 /// Renders a generic info landing page.
 pub async fn info(req: Request<Body>, msg: &str) -> Result<Response<Body>, String> {
 	let url = req.uri().to_string();
-	let body = InfoTemplate {
+	let page = InfoTemplate {
 		msg: msg.to_string(),
 		prefs: Preferences::new(&req),
 		url,
-	}
-	.render()
-	.unwrap_or_default();
-
-	Ok(Response::builder().status(200).header("content-type", "text/html").body(body.into()).unwrap_or_default())
+	};
+	Ok(template_with_status(200, &page))
 }
 
 /// Returns true if the config/env variable `REDLIB_SFW_ONLY` carries the
@@ -267,20 +253,14 @@ pub async fn info(req: Request<Body>, msg: &str) -> Result<Response<Body>, Strin
 /// subreddits or posts or userpages for users Reddit has deemed NSFW will
 /// be denied.
 pub fn sfw_only() -> bool {
-	match get_setting("REDLIB_SFW_ONLY") {
-		Some(val) => val == "on",
-		None => false,
-	}
+	get_setting("REDLIB_SFW_ONLY").as_deref() == Some("on")
 }
 
 /// Returns true if the config/env variable REDLIB_ENABLE_RSS is set to "on".
 /// If this variable is set as such, the instance will enable RSS feeds.
 /// Otherwise, the instance will not provide RSS feeds.
 pub fn enable_rss() -> bool {
-	match get_setting("REDLIB_ENABLE_RSS") {
-		Some(val) => val == "on",
-		None => false,
-	}
+	get_setting("REDLIB_ENABLE_RSS").as_deref() == Some("on")
 }
 
 /// Returns true if the config/env variable `REDLIB_ROBOTS_DISABLE_INDEXING` carries the
@@ -289,10 +269,7 @@ pub fn enable_rss() -> bool {
 /// If this variable is set as such, the instance will block all robots in robots.txt and
 /// insert the noindex, nofollow meta tag on every page.
 pub fn disable_indexing() -> bool {
-	match get_setting("REDLIB_ROBOTS_DISABLE_INDEXING") {
-		Some(val) => val == "on",
-		None => false,
-	}
+	get_setting("REDLIB_ROBOTS_DISABLE_INDEXING").as_deref() == Some("on")
 }
 
 /// Determines if a request should redirect to a NSFW landing gate.
@@ -318,16 +295,13 @@ pub async fn nsfw_landing(req: Request<Body>, req_url: String) -> Result<Respons
 		req.param("sub").unwrap_or_default()
 	};
 
-	let body = NSFWLandingTemplate {
+	let page = NSFWLandingTemplate {
 		res: resource,
 		res_type,
 		prefs: Preferences::new(&req),
 		url: req_url,
-	}
-	.render()
-	.unwrap_or_default();
-
-	Ok(Response::builder().status(403).header("content-type", "text/html").body(body.into()).unwrap_or_default())
+	};
+	Ok(template_with_status(403, &page))
 }
 
 /// Returns the last (non-empty) segment of a path string

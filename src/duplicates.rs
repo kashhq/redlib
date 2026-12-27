@@ -10,9 +10,7 @@ use crate::utils::{error, nsfw_landing, template};
 use askama::Template;
 use hyper::{Body, Request, Response};
 use serde_json::Value;
-use std::borrow::ToOwned;
 use std::collections::HashSet;
-use std::vec::Vec;
 
 /// `DuplicatesParams` contains the parameters in the URL.
 struct DuplicatesParams {
@@ -65,7 +63,7 @@ pub async fn item(req: Request<Body>) -> Result<Response<Body>, String> {
 		Err(msg) => return error(req, &msg).await,
 	};
 
-	let post = parse_post(&response[0]["data"]["children"][0]).await;
+	let post = parse_post(&response[0]["data"]["children"][0]);
 
 	let req_url = req.uri().to_string();
 	// Return landing page if this post if this Reddit deems this post
@@ -76,7 +74,7 @@ pub async fn item(req: Request<Body>) -> Result<Response<Body>, String> {
 	}
 
 	let filters = get_filters(&req);
-	let (duplicates, num_posts_filtered, all_posts_filtered) = parse_duplicates(&response[1], &filters).await;
+	let (duplicates, num_posts_filtered, all_posts_filtered) = parse_duplicates(&response[1], &filters);
 
 	let params = match paging_params(&req, &duplicates, &response[1]).await {
 		Ok(params) => params,
@@ -181,17 +179,8 @@ async fn paging_params(req: &Request<Body>, duplicates: &[Post], listing: &Value
 	Ok(DuplicatesParams { before, after, sort: cursor.sort })
 }
 
-// DUPLICATES
-async fn parse_duplicates(json: &Value, filters: &HashSet<String>) -> (Vec<Post>, u64, bool) {
-	let post_duplicates: &Vec<Value> = &json["data"]["children"].as_array().map_or(Vec::new(), ToOwned::to_owned);
-	let mut duplicates: Vec<Post> = Vec::new();
-
-	// Process each post and place them in the Vec<Post>.
-	for val in post_duplicates {
-		let post: Post = parse_post(val).await;
-		duplicates.push(post);
-	}
-
+fn parse_duplicates(json: &Value, filters: &HashSet<String>) -> (Vec<Post>, u64, bool) {
+	let mut duplicates: Vec<Post> = json["data"]["children"].as_array().into_iter().flatten().map(parse_post).collect();
 	let (num_posts_filtered, all_posts_filtered) = filter_posts(&mut duplicates, filters);
 	(duplicates, num_posts_filtered, all_posts_filtered)
 }

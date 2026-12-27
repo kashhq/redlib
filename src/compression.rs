@@ -2,7 +2,6 @@
 //! compressed bodies. Used by `server::Server::listen` and its error boilerplate.
 
 use brotli::enc::{BrotliCompress, BrotliEncoderParams};
-use cached::proc_macro::cached;
 use hyper::{body, body::HttpBody, header, Body, HeaderMap, Response};
 use libflate::gzip;
 use std::{
@@ -80,8 +79,7 @@ impl Display for CompressionType {
 /// Accept-Encoding: gzip, compress, br
 /// Accept-Encoding: br;q=1.0, gzip;q=0.8, *;q=0.1
 /// ```
-#[cached]
-fn determine_compressor(accept_encoding: String) -> Option<CompressionType> {
+fn determine_compressor(accept_encoding: &str) -> Option<CompressionType> {
 	if accept_encoding.is_empty() {
 		return None;
 	};
@@ -288,7 +286,7 @@ pub(crate) async fn compress_response(req_headers: &HeaderMap<header::HeaderValu
 		},
 	};
 
-	let compressor: CompressionType = match determine_compressor(accept_encoding) {
+	let compressor: CompressionType = match determine_compressor(&accept_encoding) {
 		Some(c) => c,
 		None => return Ok(()),
 	};
@@ -414,18 +412,18 @@ mod tests {
 	#[test]
 	fn test_determine_compressor() {
 		// Single compressor given.
-		assert_eq!(determine_compressor("unsupported".to_string()), None);
-		assert_eq!(determine_compressor("gzip".to_string()), Some(CompressionType::Gzip));
-		assert_eq!(determine_compressor("*".to_string()), Some(DEFAULT_COMPRESSOR));
+		assert_eq!(determine_compressor("unsupported"), None);
+		assert_eq!(determine_compressor("gzip"), Some(CompressionType::Gzip));
+		assert_eq!(determine_compressor("*"), Some(DEFAULT_COMPRESSOR));
 
 		// Multiple compressors.
-		assert_eq!(determine_compressor("gzip, br".to_string()), Some(CompressionType::Brotli));
-		assert_eq!(determine_compressor("gzip;q=0.8, br;q=0.3".to_string()), Some(CompressionType::Gzip));
-		assert_eq!(determine_compressor("br, gzip".to_string()), Some(CompressionType::Brotli));
-		assert_eq!(determine_compressor("br;q=0.3, gzip;q=0.4".to_string()), Some(CompressionType::Gzip));
+		assert_eq!(determine_compressor("gzip, br"), Some(CompressionType::Brotli));
+		assert_eq!(determine_compressor("gzip;q=0.8, br;q=0.3"), Some(CompressionType::Gzip));
+		assert_eq!(determine_compressor("br, gzip"), Some(CompressionType::Brotli));
+		assert_eq!(determine_compressor("br;q=0.3, gzip;q=0.4"), Some(CompressionType::Gzip));
 
 		// Invalid q-values.
-		assert_eq!(determine_compressor("gzip;q=NAN".to_string()), None);
+		assert_eq!(determine_compressor("gzip;q=NAN"), None);
 	}
 
 	#[test]
@@ -450,9 +448,9 @@ mod tests {
 		] {
 			// Determine what the expected encoding should be based on both the
 			// specific encodings we accept.
-			let expected_encoding: CompressionType = match determine_compressor(accept_encoding.to_string()) {
+			let expected_encoding: CompressionType = match determine_compressor(accept_encoding) {
 				Some(s) => s,
-				None => panic!("determine_compressor(accept_encoding.to_string()) => None"),
+				None => panic!("determine_compressor(accept_encoding) => None"),
 			};
 
 			// Build headers with our Accept-Encoding.
