@@ -217,7 +217,7 @@ The reasons and details are in [`docs/fork.md`](docs/fork.md).
 
 ## Tracking upstream
 
-This is not a hard fork: upstream's commits and useful open PRs are brought in as they come, unless they touch something in the table above that differs on purpose. They are cherry-picked or ported by hand, because the two trees have moved too far apart to merge. `make upstream-review` lists what is new; the policy and the log of what was taken are in [`docs/fork.md`](docs/fork.md#upstream-sync). To look yourself, add the remote once per clone:
+This is not a hard fork: upstream's commits and useful open PRs are brought in as they come, unless they touch something in the table above that differs on purpose. They are cherry-picked or ported by hand, because the two trees have moved too far apart to merge. `make upstream-review` lists what is new; the policy is in [`docs/fork.md`](docs/fork.md#upstream-sync), and [`docs/upstream.md`](docs/upstream.md) has a verdict on every upstream commit and open PR. To look yourself, add the remote once per clone:
 
 ```bash
 git remote add upstream https://github.com/redlib-org/redlib.git

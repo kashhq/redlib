@@ -373,3 +373,8 @@ Consequence: an instance configured with `LIBREDDIT_*` starts on the defaults wi
 Why: the owner wants to keep taking upstream's work. "Hard fork" (2026-10-13) read as having left upstream, and the sync took only security, API and still-present bug fixes.
 Decision: take upstream's commits by default and skip only what undoes a deliberate difference (table in `docs/fork.md` "What is different from upstream") or touches code this fork no longer has. Still picks, not merges: 20 of 21 upstream commits conflicted on 2026-10-24.
 Consequence: supersedes the hard-fork wording of 2026-10-13. A new deliberate difference gets a row in the table, in `docs/fork.md` and the README. Upstream had nothing past `.upstream-rev` on this date; the wreq rc.31 upgrade (`2ec2e2d`) is still deferred.
+
+## 2026-12-26 — Every upstream commit and open PR gets a recorded verdict
+Why: the first review skipped `6aef54e` as cosmetic, and the log named only the notable skips, so nobody could check it. It fixed an endless loop: a post or comment linking to `xredditstatic.com` hung `rewrite_urls`.
+Decision: `docs/upstream.md` has one row per upstream commit since the fork point and per open PR (23 and 47 on this date). `make upstream-review` lists only what is newer than the two marks.
+Consequence: read the code a commit replaces before calling it cosmetic. Rewriters replace in one pass, never "until no match is left". Lazy thumbnails (#539) were measured and dropped: no fewer requests.

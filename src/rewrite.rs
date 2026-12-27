@@ -100,7 +100,7 @@ pub fn render_bullet_lists(input_text: &str) -> String {
 // These are links we want to replace in-body
 static REDDIT_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"href="(https|http|)://(www\.|old\.|np\.|amp\.|new\.|)(reddit\.com|redd\.it)/"#).unwrap());
 static REDDIT_PREVIEW_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"https?://(external-preview|preview|i)\.redd\.it(.*)").unwrap());
-static REDDIT_EMOJI_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"https?://(www|).redditstatic\.com/(.*)").unwrap());
+static REDDIT_EMOJI_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"https?://(?:www\.)?redditstatic\.com/[^\s"'<>]*"#).unwrap());
 static REDLIB_PREVIEW_LINK_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"/(img|preview/)(pre|external-pre)?/(.*?)>"#).unwrap());
 static REDLIB_PREVIEW_TEXT_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r">(.*?)</a>").unwrap());
 
@@ -110,15 +110,9 @@ pub fn rewrite_urls(input_text: &str) -> String {
 		// Rewrite Reddit links to Redlib
 		REDDIT_REGEX.replace_all(input_text, r#"href="/"#).to_string();
 
-	loop {
-		if REDDIT_EMOJI_REGEX.find(&text1).is_none() {
-			break;
-		} else {
-			text1 = REDDIT_EMOJI_REGEX
-				.replace_all(&text1, format_url(REDDIT_EMOJI_REGEX.find(&text1).map(|x| x.as_str()).unwrap_or_default()))
-				.to_string()
-		}
-	}
+	// One pass, never "until none is left": format_url returns a host it does not know unchanged, so
+	// a link to xredditstatic.com, which the old pattern matched, looped forever (upstream 6aef54e).
+	text1 = REDDIT_EMOJI_REGEX.replace_all(&text1, |link: &regex::Captures<'_>| format_url(&link[0])).to_string();
 
 	// Remove (html-encoded) "\" from URLs.
 	text1 = text1.replace("%5C", "").replace("\\_", "_");
@@ -190,6 +184,23 @@ mod tests {
 			),
 			"e.g. &lt;a href=\"/r/linux_gaming/comments/ql9j15/anyone_else_confused_with_linus_linux_issues/\"&gt;https://www.reddit.com/r/linux_gaming/comments/ql9j15/anyone_else_confused_with_linus_linux_issues/&lt;/a&gt;"
 		);
+	}
+
+	/// Upstream 42c5d6f. The old loop wrote the first link over every other one, and never returned when
+	/// the first was a lookalike host.
+	#[test]
+	fn static_links_are_each_rewritten_and_lookalike_hosts_left_alone() {
+		let input = concat!(
+			"<p>a <a href=\"https://www.redditstatic.com/one.png\">one</a> tail</p> <a href=\"https://www.redditstatic.com/two.png\">two</a>\n",
+			"<p>https://xredditstatic.com/foo and https://redditstatic.com/bar here</p>",
+		);
+		let output = concat!(
+			"<p>a <a href=\"/static/one.png\">one</a> tail</p> <a href=\"/static/two.png\">two</a>\n",
+			"<p>https://xredditstatic.com/foo and https://redditstatic.com/bar here</p>",
+		);
+		assert_eq!(rewrite_urls(input), output);
+		let lookalike = "<p>https://xredditstatic.com/foo</p>";
+		assert_eq!(rewrite_urls(lookalike), lookalike);
 	}
 
 	#[test]
