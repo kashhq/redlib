@@ -77,7 +77,7 @@ Hacker News is the readability benchmark: one continuous surface, whispered meta
 
 - Comment bodies use a dedicated 82% contrast token (`--or-body`), not the visited-link tone.
 - Top-level threads separate by whitespace (14px), not boxes or zebra striping (the old alternating backgrounds were removed — they leaked through themes where `--outside` ≠ `--post`).
-- `save · permalink · parent` appears on hover only (desktop; `@media (hover: hover)`), scoped to the hovered comment via sibling selectors. Touch devices keep it visible. Collapse-all / expand-all / collapse-thread controls in `comment-collapse.js` (~35 lines, no dependencies).
+- `collapse thread · permalink · parent · save` appears on hover only (desktop; `@media (hover: hover)`), scoped to the hovered comment via sibling selectors. Touch devices keep it visible. Save is last, at the far edge on a phone, and nothing sits under the `[−]` toggle, so a missed tap there collapses instead of saving (v0.46.5); saving returns to the comment, not the top of the thread. Collapse-all / expand-all / collapse-thread controls in `comment-collapse.js` (~35 lines, no dependencies).
 - Native `<details>` collapse with a persistent CSS-only `[−]/[+]` box; collapsed threads render as one line with a right-aligned reply count.
 
 ## Themes (v0.39.0, v0.39.1)

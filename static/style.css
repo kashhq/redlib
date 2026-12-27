@@ -2093,6 +2093,11 @@ summary.comment_data {
     padding: 4px 5px;
 }
 
+.oldreddit .comment_footer .save_inline_comment {
+    color: inherit;
+    margin-left: 14px;
+}
+
 .oldreddit .comment_footer a:hover,
 .oldreddit .comment_footer button:hover {
     color: var(--accent);
@@ -2125,7 +2130,6 @@ summary.comment_data {
     background: none;
     border: 0;
     cursor: pointer;
-    padding: 0;
 }
 
 .oldreddit .collapse_children:hover {
@@ -3064,12 +3068,21 @@ th {
         flex-wrap: wrap;
     }
 
+    /* The actions start past the toggle's column (28px box + 8px gap - 3px pull), so a tap just
+       below [−] lands on the summary and still collapses. Save sits alone at the far edge. */
     .oldreddit summary.comment_data .comment_footer {
         flex-basis: 100%;
         gap: 8px;
+        box-sizing: border-box;
+        padding-left: 33px;
     }
 
-    .oldreddit summary.comment_data .collapse_children {
+    .oldreddit .comment_footer a,
+    .oldreddit .comment_footer button {
+        padding: 8px 6px;
+    }
+
+    .oldreddit .comment_footer .save_inline_comment {
         margin-left: auto;
     }
 
