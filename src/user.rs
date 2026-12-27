@@ -52,8 +52,20 @@ pub async fn profile(req: Request<Body>) -> Result<Response<Body>, String> {
 	let sort = param(&path, "sort").unwrap_or_default();
 	let username = req.param("name").unwrap_or_default();
 
-	// Retrieve info from user about page.
-	let user = user(&username).await.unwrap_or_default();
+	let filters = get_filters(&req);
+	let is_filtered = filters.contains(&["u_", &username].concat());
+
+	// The about page and the listing are independent Reddit calls, so they run concurrently. A
+	// filtered user's listing is not shown, so it is not fetched.
+	let listed = async {
+		if is_filtered {
+			None
+		} else {
+			Some(Post::fetch(&path, false).await)
+		}
+	};
+	let (user, listed) = tokio::join!(user(&username), listed);
+	let user = user.unwrap_or_default();
 
 	let req_url = req.uri().to_string();
 	// Return landing page if this post if this Reddit deems this user NSFW,
@@ -63,9 +75,8 @@ pub async fn profile(req: Request<Body>) -> Result<Response<Body>, String> {
 		return Ok(nsfw_landing(req, req_url).await.unwrap_or_default());
 	}
 
-	let filters = get_filters(&req);
-	if filters.contains(&["u_", &username].concat()) {
-		Ok(template(&UserTemplate {
+	match listed {
+		None => Ok(template(&UserTemplate {
 			user,
 			posts: Vec::new(),
 			sort: (sort, param(&path, "t").unwrap_or_default()),
@@ -78,32 +89,28 @@ pub async fn profile(req: Request<Body>) -> Result<Response<Body>, String> {
 			all_posts_filtered: false,
 			all_posts_hidden_nsfw: false,
 			no_posts: false,
-		}))
-	} else {
-		// Request user posts/comments from Reddit
-		match Post::fetch(&path, false).await {
-			Ok((mut posts, after)) => {
-				let (_, all_posts_filtered) = filter_posts(&mut posts, &filters);
-				let no_posts = posts.is_empty();
-				let all_posts_hidden_nsfw = !no_posts && (posts.iter().all(|p| p.flags.nsfw) && setting(&req, "show_nsfw") != "on");
-				Ok(template(&UserTemplate {
-					user,
-					posts,
-					sort: (sort, param(&path, "t").unwrap_or_default()),
-					ends: (param(&path, "after").unwrap_or_default(), after),
-					listing,
-					prefs: Preferences::new(&req),
-					url,
-					redirect_url,
-					is_filtered: false,
-					all_posts_filtered,
-					all_posts_hidden_nsfw,
-					no_posts,
-				}))
-			}
-			// If there is an error show error page
-			Err(msg) => error(req, &msg).await,
+		})),
+		Some(Ok((mut posts, after))) => {
+			let (_, all_posts_filtered) = filter_posts(&mut posts, &filters);
+			let no_posts = posts.is_empty();
+			let all_posts_hidden_nsfw = !no_posts && (posts.iter().all(|p| p.flags.nsfw) && setting(&req, "show_nsfw") != "on");
+			Ok(template(&UserTemplate {
+				user,
+				posts,
+				sort: (sort, param(&path, "t").unwrap_or_default()),
+				ends: (param(&path, "after").unwrap_or_default(), after),
+				listing,
+				prefs: Preferences::new(&req),
+				url,
+				redirect_url,
+				is_filtered: false,
+				all_posts_filtered,
+				all_posts_hidden_nsfw,
+				no_posts,
+			}))
 		}
+		// If there is an error show error page
+		Some(Err(msg)) => error(req, &msg).await,
 	}
 }
 
@@ -151,11 +158,10 @@ pub async fn rss(req: Request<Body>) -> Result<Response<Body>, String> {
 	// Get path
 	let path = format!("/user/{user_str}/{listing}.json?{}&raw_json=1", req.uri().query().unwrap_or_default(),);
 
-	// Get user
-	let user_obj = user(&user_str).await.unwrap_or_default();
-
-	// Get posts
-	let (posts, _) = Post::fetch(&path, false).await?;
+	// Independent Reddit calls, so they run concurrently.
+	let (user_obj, posts) = tokio::join!(user(&user_str), Post::fetch(&path, false));
+	let user_obj = user_obj.unwrap_or_default();
+	let (posts, _) = posts?;
 
 	// Build the RSS feed
 	let channel = ChannelBuilder::default()

@@ -11,6 +11,7 @@ use crate::{
 use askama::Template;
 use hyper::{Body, Request, Response};
 use regex::Regex;
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 // STRUCTS
@@ -97,19 +98,31 @@ pub async fn find(req: Request<Body>) -> Result<Response<Body>, String> {
 	let filters = get_filters(&req);
 
 	// If search is not restricted to this subreddit, show other subreddits in search results
-	let subreddits = if param(&path, "restrict_sr").is_none() {
+	let subreddits = async {
+		if param(&path, "restrict_sr").is_some() {
+			return Vec::new();
+		}
 		let mut subreddits = search_subreddits(&query, &typed).await;
 		subreddits.retain(|s| !filters.contains(s.name.as_str()));
 		subreddits
-	} else {
-		Vec::new()
 	};
+
+	let is_filtered = all_filtered(&sub, &filters);
+	let posts = async {
+		if shows_posts(&typed, is_filtered) {
+			Some(Post::fetch(&path, quarantined).await)
+		} else {
+			None
+		}
+	};
+
+	// Independent Reddit calls, so they run concurrently.
+	let (subreddits, posts) = tokio::join!(subreddits, posts);
 
 	let url = String::from(req.uri().path_and_query().map_or("", |val| val.as_str()));
 
-	// If all requested subs are filtered, we don't need to fetch posts.
-	if sub.split('+').all(|s| filters.contains(s)) {
-		Ok(template(&SearchTemplate {
+	match posts {
+		None => Ok(template(&SearchTemplate {
 			posts: Vec::new(),
 			subreddits,
 			sub,
@@ -124,52 +137,62 @@ pub async fn find(req: Request<Body>) -> Result<Response<Body>, String> {
 			},
 			prefs: Preferences::new(&req),
 			url,
-			is_filtered: true,
+			is_filtered,
 			all_posts_filtered: false,
 			all_posts_hidden_nsfw: false,
 			no_posts: false,
-		}))
-	} else {
-		match Post::fetch(&path, quarantined).await {
-			Ok((mut posts, after)) => {
-				let (_, all_posts_filtered) = filter_posts(&mut posts, &filters);
-				let no_posts = posts.is_empty();
-				let all_posts_hidden_nsfw = !no_posts && (posts.iter().all(|p| p.flags.nsfw) && setting(&req, "show_nsfw") != "on");
-				Ok(template(&SearchTemplate {
-					posts,
-					subreddits,
-					sub,
-					params: SearchParams {
-						q: query.replace('"', "&quot;"),
-						sort,
-						t: param(&path, "t").unwrap_or_default(),
-						before: param(&path, "after").unwrap_or_default(),
-						after,
-						restrict_sr: param(&path, "restrict_sr").unwrap_or_default(),
-						typed,
-					},
-					prefs: Preferences::new(&req),
-					url,
-					is_filtered: false,
-					all_posts_filtered,
-					all_posts_hidden_nsfw,
-					no_posts,
-				}))
-			}
-			Err(msg) => {
-				if msg == "quarantined" || msg == "gated" {
-					let sub = req.param("sub").unwrap_or_default();
-					Ok(quarantine(&req, sub, &msg))
-				} else {
-					error(req, &msg).await
-				}
+		})),
+		Some(Ok((mut posts, after))) => {
+			let (_, all_posts_filtered) = filter_posts(&mut posts, &filters);
+			let no_posts = posts.is_empty();
+			let all_posts_hidden_nsfw = !no_posts && (posts.iter().all(|p| p.flags.nsfw) && setting(&req, "show_nsfw") != "on");
+			Ok(template(&SearchTemplate {
+				posts,
+				subreddits,
+				sub,
+				params: SearchParams {
+					q: query.replace('"', "&quot;"),
+					sort,
+					t: param(&path, "t").unwrap_or_default(),
+					before: param(&path, "after").unwrap_or_default(),
+					after,
+					restrict_sr: param(&path, "restrict_sr").unwrap_or_default(),
+					typed,
+				},
+				prefs: Preferences::new(&req),
+				url,
+				is_filtered: false,
+				all_posts_filtered,
+				all_posts_hidden_nsfw,
+				no_posts,
+			}))
+		}
+		Some(Err(msg)) => {
+			if msg == "quarantined" || msg == "gated" {
+				let sub = req.param("sub").unwrap_or_default();
+				Ok(quarantine(&req, sub, &msg))
+			} else {
+				error(req, &msg).await
 			}
 		}
 	}
 }
 
+/// The `type` of the "More subreddit results" page. search.html lists no posts on it, and only the
+/// blocked REST API takes this type, so fetching them failed the page over posts it never showed.
+const SUBREDDITS_ONLY: &str = "sr_user";
+
+fn all_filtered(sub: &str, filters: &HashSet<String>) -> bool {
+	sub.split('+').all(|s| filters.contains(s))
+}
+
+/// Whether the page lists posts at all; one that does not must not fetch them.
+fn shows_posts(typed: &str, is_filtered: bool) -> bool {
+	!is_filtered && typed != SUBREDDITS_ONLY
+}
+
 async fn search_subreddits(q: &str, typed: &str) -> Vec<Subreddit> {
-	let limit = if typed == "sr_user" { "50" } else { "3" };
+	let limit = if typed == SUBREDDITS_ONLY { "50" } else { "3" };
 	let subreddit_search_path = format!("/subreddits/search.json?q={}&limit={limit}", q.replace(' ', "+"));
 
 	// Send a request to the url
@@ -192,4 +215,18 @@ async fn search_subreddits(q: &str, typed: &str) -> Vec<Subreddit> {
 			}
 		})
 		.collect::<Vec<Subreddit>>()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_page_without_posts_does_not_fetch_them() {
+		assert!(shows_posts("", false) && shows_posts("link", false));
+		assert!(!shows_posts("sr_user", false), "\"More subreddit results\" lists subreddits only");
+		let filters = HashSet::from(["rust".to_string()]);
+		assert!(!shows_posts("", all_filtered("rust", &filters)));
+		assert!(shows_posts("", all_filtered("rust+aww", &filters)) && shows_posts("", all_filtered("", &filters)));
+	}
 }

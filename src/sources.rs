@@ -10,7 +10,7 @@
 //! Used by every page through `json`; /info shows `status`.
 
 use crate::breaker::{clock, unix_now, Breaker};
-use crate::client::{cached_json, fetch_gql, fetch_json, rest_state};
+use crate::client::{cached_json, fetch_gql, fetch_json, rest_state, Lifetime};
 use crate::gql_plan::{run, GqlError, GqlFetch};
 use crate::reddit_path::{parse, without_gql_cursor, Kind, Resource};
 use futures_lite::{future::Boxed, FutureExt};
@@ -64,10 +64,19 @@ static BREAKERS: Breakers = Breakers::new();
 /// The JSON API document for a REST `path`, as the pages have always read it, through the JSON
 /// cache (`client::cached_json`); from GraphQL when its kind can, else REST.
 pub async fn json(path: String, quarantine: bool) -> Result<Value, String> {
-	cached_json(path, quarantine, |path, quarantine| async move {
+	cached_json(lifetime(&path), path, quarantine, |path, quarantine| async move {
 		route(&path, quarantine, unix_now(), &BREAKERS, &live_gql, &live_rest).await
 	})
 	.await
+}
+
+/// `random`'s about page parses as `Other`, so it keeps the short lifetime: it names a new
+/// subreddit every time.
+fn lifetime(path: &str) -> Lifetime {
+	match parse(path) {
+		Resource::About { .. } => Lifetime::SubredditAbout,
+		_ => Lifetime::Content,
+	}
 }
 
 /// Each kind's current source, for /info ("GraphQL", or "REST until HH:MM UTC"), then whether
@@ -245,6 +254,14 @@ mod tests {
 
 	fn rest_listing() -> Value {
 		json!({ "kind": "Listing", "data": { "children": [{ "kind": "t3", "data": { "name": "t3_r" } }] } })
+	}
+
+	#[test]
+	fn only_a_named_subreddits_about_page_is_kept_long() {
+		assert_eq!(lifetime("/r/rust/about.json?raw_json=1"), Lifetime::SubredditAbout);
+		for path in [FEED, "/r/random/about.json?raw_json=1", "/user/spez/about.json?raw_json=1", "/by_id/t3_a.json"] {
+			assert_eq!(lifetime(path), Lifetime::Content, "{path}");
+		}
 	}
 
 	async fn read(path: &str, now: u64, breakers: &Breakers, gql: &Fake, rest: &Fake) -> Result<Value, String> {

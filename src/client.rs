@@ -212,16 +212,35 @@ const JSON_STALE_MAX: Duration = Duration::from_secs(300);
 type JsonKey = (String, bool);
 static JSON_CACHE: LazyLock<SwrCache<JsonKey, Value>> = LazyLock::new(|| SwrCache::new(100, JSON_FRESH, JSON_STALE_MAX));
 
-/// The JSON document for `path`, through the stale-while-revalidate cache above: `fetch` runs on
-/// a miss and for a stale hit's background refresh. The key is the REST path whichever source
+// Subreddit about pages (title, icon, rules, member counts) hardly change, yet every listing and
+// post page reads one for its sidebar: on the content windows above, browsing one subreddit asked
+// Reddit for it again every 30s. Their own cache, so they never evict content either.
+const ABOUT_FRESH: Duration = Duration::from_secs(10 * 60);
+const ABOUT_STALE_MAX: Duration = Duration::from_secs(60 * 60);
+static ABOUT_CACHE: LazyLock<SwrCache<JsonKey, Value>> = LazyLock::new(|| SwrCache::new(100, ABOUT_FRESH, ABOUT_STALE_MAX));
+
+/// How long a document stays good. Chosen by `sources::json` from what the path reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lifetime {
+	/// Listings, posts, users, search, wiki: fresh 30s, stale up to 5 min.
+	Content,
+	/// A subreddit's about page: fresh 10 min, stale up to an hour.
+	SubredditAbout,
+}
+
+/// The JSON document for `path`, through the cache its `lifetime` names: `fetch` runs on a miss and for a stale hit's background refresh. The key is the REST path whichever source
 /// answers it, so `distrust_listing` evicts by path. Used by `sources::json`, which passes its
 /// GraphQL-first router as `fetch`.
-pub(crate) async fn cached_json<F, Fut>(path: String, quarantine: bool, fetch: F) -> Result<Value, String>
+pub(crate) async fn cached_json<F, Fut>(lifetime: Lifetime, path: String, quarantine: bool, fetch: F) -> Result<Value, String>
 where
 	F: FnOnce(String, bool) -> Fut + Send + 'static,
 	Fut: Future<Output = Result<Value, String>> + Send + 'static,
 {
-	JSON_CACHE.get((path, quarantine), |(path, quarantine)| fetch(path, quarantine)).await
+	let cache: &'static SwrCache<JsonKey, Value> = match lifetime {
+		Lifetime::Content => &JSON_CACHE,
+		Lifetime::SubredditAbout => &ABOUT_CACHE,
+	};
+	cache.get((path, quarantine), |(path, quarantine)| fetch(path, quarantine)).await
 }
 
 /// POST a GraphQL operation (built by `gql_comments::request_body`) to gql-fed and return its

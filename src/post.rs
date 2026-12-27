@@ -56,6 +56,11 @@ static COMMENT_SEARCH_CAPTURE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\
 static RENDERED_POST_CACHE: LazyLock<Mutex<TimedSizedCache<String, String>>> =
 	LazyLock::new(|| Mutex::new(TimedSizedCache::with_size_and_lifespan(20, std::time::Duration::from_secs(30))));
 
+/// Saving redirects back to the post, whose cached page still shows the old save button.
+fn forget_rendered_posts() {
+	RENDERED_POST_CACHE.lock().unwrap().cache_clear();
+}
+
 fn html_response(html: String) -> Response<Body> {
 	Response::builder().status(200).header("content-type", "text/html").body(html.into()).unwrap_or_default()
 }
@@ -185,9 +190,7 @@ pub async fn item(req: Request<Body>) -> Result<Response<Body>, String> {
 
 	let sub_data = sidebar.unwrap_or_default();
 
-	// Record visit and check saved status
-	db::record_visit(&post.id, &post.title, &post.community, &post.permalink);
-	db::cleanup_history();
+	db::record_visit(post.id.clone(), post.title.clone(), post.community.clone(), post.permalink.clone());
 	post.is_saved = db::is_saved(&post.id);
 
 	// The comment the reader followed stays in the link, for the comments-unavailable notice.
@@ -259,6 +262,7 @@ pub async fn save(req: Request<Body>) -> Result<Response<Body>, String> {
 
 	if !post_id.is_empty() {
 		db::save_item(&post_id, &title, &subreddit, &url);
+		forget_rendered_posts();
 	}
 
 	Ok(redirect(&redirect_url))
@@ -274,6 +278,7 @@ pub async fn unsave(req: Request<Body>) -> Result<Response<Body>, String> {
 
 	if !post_id.is_empty() {
 		db::unsave_item(&post_id);
+		forget_rendered_posts();
 	}
 
 	Ok(redirect(&redirect_url))
@@ -282,6 +287,23 @@ pub async fn unsave(req: Request<Body>) -> Result<Response<Body>, String> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use sealed_test::prelude::*;
+
+	#[test]
+	#[sealed_test(env = [("REDLIB_DB_PATH", "redlib.db")])]
+	fn saving_and_unsaving_drop_the_rendered_page_with_the_old_button() {
+		tokio::runtime::Runtime::new().unwrap().block_on(async {
+			let post = |uri: &str| Request::post(uri).body(Body::from("post_id=abc&redirect=/r/rust/comments/abc/t/")).unwrap();
+			let render = || RENDERED_POST_CACHE.lock().unwrap().cache_set("page".into(), "old button".into());
+			let rendered = || RENDERED_POST_CACHE.lock().unwrap().cache_get("page").is_some();
+			render();
+			save(post("/save")).await.unwrap();
+			assert!(db::is_saved("abc") && !rendered());
+			render();
+			unsave(post("/unsave")).await.unwrap();
+			assert!(!db::is_saved("abc") && !rendered());
+		});
+	}
 
 	const PERMALINK: &str = "/r/nyc/comments/1xadhhx/vandals_hit_nyc_subway/";
 
