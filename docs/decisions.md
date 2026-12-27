@@ -360,7 +360,7 @@ Consequence: revisit if opening a post feels slow, first testing that the revers
 Why: a post was parsed by two near-copies, every setting was written out in four places, three listing handlers repeated their whole template for the "nothing fetched" case, and `cached` stood beside the fork's own `BoundedCache`.
 Decision: one `build_post` under `listed_post` (a listing, honours `hide_score`) and `parse_post` (a thread page: moderator removal, fenced code); one line per setting in `config!`; `BoundedCache` for rendered posts (8 MB) and resolved links. `cached`, `async-recursion`, `revision` and `serde_json_path` are gone, 16 crates in all.
 Gotchas: `rewrite_emotes` was dead, since comments from GraphQL never carry `media_metadata` (posts do; the `/emote` proxy stays for cached pages). `determine_compressor` was memoized without a bound on a header the client chooses.
-Checked: 249 pages rendered offline by the old and new code from the same data, byte-identical but for the version.
+Checked: 249 pages rendered offline by the old and new code from the same data, byte-identical but for the version. The harness was not kept: it called every handler with fakes behind `client::cached_json`, and only running both binaries covered the router, headers and short links.
 Consequence: half the lines cannot go with the same behaviour; going further means dropping features, not rewriting them.
 
 ## 2026-12-26 — RSS, /info.yaml, the settings code and LIBREDDIT_* names removed
@@ -368,3 +368,8 @@ Why: the owner uses none of them, and they brought 17 crates, two of them unmain
 Decision: removed with everything only they used: `FULL_URL`, `copy.js`, `rss`, `serde_yaml`, `bincode`, `base2048`. #82 asked that codes from older releases keep restoring; the owner chose removal, so they no longer do.
 Kept, by the owner's choice: duplicates, wikis, `redlib.toml`, HLS and the REST fallback. The settings restore link does the export's job. `/info`, `/info.json` and `/info.txt` stay.
 Consequence: an instance configured with `LIBREDDIT_*` starts on the defaults without a warning; ours uses only `REDLIB_*`.
+
+## 2026-12-26 — Not a hard fork: upstream's commits come in as they land
+Why: the owner wants to keep taking upstream's work. "Hard fork" (2026-10-13) read as having left upstream, and the sync took only security, API and still-present bug fixes.
+Decision: take upstream's commits by default and skip only what undoes a deliberate difference (table in `docs/fork.md` "What is different from upstream") or touches code this fork no longer has. Still picks, not merges: 20 of 21 upstream commits conflicted on 2026-10-24.
+Consequence: supersedes the hard-fork wording of 2026-10-13. A new deliberate difference gets a row in the table, in `docs/fork.md` and the README. Upstream had nothing past `.upstream-rev` on this date; the wreq rc.31 upgrade (`2ec2e2d`) is still deferred.
