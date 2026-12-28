@@ -1,6 +1,6 @@
 // static/comment-collapse.js
-// Collapse controls for the comment tree, plus a stale-hover latch for
-// the action overlay.
+// Collapse controls for the comment tree, the phone's "⋯" button, plus a
+// stale-hover latch for the action overlay.
 
 // ── Stale-hover latch: when the pointer exits the window (or it loses
 // focus), browsers — Firefox in particular — leave :hover states stuck
@@ -20,6 +20,14 @@ document.addEventListener("click", (e) => {
     e.preventDefault();
     const open = tool.dataset.comments === "expand";
     document.querySelectorAll("details.comment_right").forEach((d) => (d.open = open));
+    return;
+  }
+
+  // ── Phone: show or hide this comment's actions (style.css keys off aria-expanded)
+  const more = e.target.closest(".comment_more");
+  if (more) {
+    e.preventDefault();
+    more.setAttribute("aria-expanded", more.getAttribute("aria-expanded") !== "true");
     return;
   }
 
