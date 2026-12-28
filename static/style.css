@@ -3119,11 +3119,6 @@ th {
         flex-shrink: 4;
     }
 
-    .oldreddit .comment_score_inline {
-        font-weight: 400;
-        color: var(--or-meta);
-    }
-
     /* Both start past the toggle's column, so a tap just below [−] still collapses */
     .oldreddit .comment_awards,
     .oldreddit summary.comment_data .comment_footer {
@@ -3150,8 +3145,8 @@ th {
     }
 
     .oldreddit .comment_body {
-        font-size: 16px;
-        line-height: 1.5;
+        font-size: 14px;
+        line-height: 1.6;
         padding: 0 5px 4px;
         margin-top: 0;
     }

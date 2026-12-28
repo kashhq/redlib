@@ -61,7 +61,8 @@ fn identity(node: &Value, data: &mut Map<String, Value>) {
 	let fields = json!({
 		"id": fullname.strip_prefix("t3_").unwrap_or(fullname),
 		"name": fullname,
-		"title": node["title"],
+		// PostsByIds (a thread's own post) names it `postTitle`; feeds and searches, `title`
+		"title": node["title"].as_str().or_else(|| node["postTitle"].as_str()),
 		"author": node["authorInfo"]["name"].as_str().unwrap_or("[deleted]"),
 		"subreddit": subreddit,
 		"subreddit_name_prefixed": node["subreddit"]["prefixedName"],
@@ -348,6 +349,14 @@ mod tests {
 		assert_eq!(data["crosspost_parent_list"][0]["id"], "root");
 		let (kind, media, _) = Media::parse(data);
 		assert_eq!((kind.as_str(), media.url.as_str()), ("video", "/vid/vid1/dash/480.mp4"));
+	}
+
+	#[test]
+	fn a_title_is_read_under_either_of_its_names() {
+		for name in ["title", "postTitle"] {
+			let node = json!({ "__typename": "SubredditPost", "id": "t3_abc", name: "A title" });
+			assert_eq!(post(&node)["data"]["title"], "A title", "{name}");
+		}
 	}
 
 	#[test]
