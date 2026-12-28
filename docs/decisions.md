@@ -386,5 +386,5 @@ Consequence: a name goes on the general list only if no page needs it; names oth
 
 ## 2026-12-28 — Saving happens in place; phone comments lead with the text
 Why: save sat beside the collapse toggle, so the owner hit it by accident, and each save reloaded the thread. Moving it away (v0.46.5) made the row taller, and the owner called the header busy and the text small beside it.
-Decision: `static/save.js` posts the form without `redirect` and the server answers 204; any other status, a login page's 200 included, counts as not saved. On a phone the header is one line, `⋯` opens the rest, and comment text is 16px.
+Decision: `static/save.js` posts the form without `redirect` and the server answers 204; any other status, a login page's 200 included, counts as not saved. On a phone the header is one line, `⋯` opens the rest. Comment text stays 14px and the score bold: 16px and a grey score shipped in v0.46.7, and the owner took both back.
 Consequence: a new comment action goes behind `⋯`, never into the phone header, and never under a toggle. The plain form stays, and without scripts everything is visible. `.comment_more` comes before what it opens, or opening the awards moves it. Known limit: at 320px save can still sit under `⋯`.
