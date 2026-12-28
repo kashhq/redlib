@@ -230,6 +230,7 @@ git fetch upstream && git log --oneline main..upstream/main
 - [`docs/fork.md`](docs/fork.md): what the fork changes and why, the fork point and the upstream sync policy.
 - [`AGENTS.md`](AGENTS.md): architecture, conventions, CI and the PR gate, for humans and agent sessions alike.
 - [`docs/decisions.md`](docs/decisions.md): dated decisions, newest last.
+- [`docs/upstream.md`](docs/upstream.md): the verdict on every upstream commit and open PR.
 - [kashhq/devkit](https://github.com/kashhq/devkit): the fleet tooling behind the `make` checks and hooks, pinned in `.devkit-rev` and materialized into `devkit/` by any `make`.
 - [`.env.example`](.env.example): every instance setting with its default.
 - [`extensions/firefox/`](extensions/firefox/): a Firefox add-on that redirects reddit.com to your instance. Set the instance host in its popup after install; it redirects nothing until one is saved. Version 1.2.0 changed the add-on id, so an install from before it is removed and reinstalled once.
