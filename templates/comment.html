@@ -9,6 +9,8 @@
 	</div>
 	<details class="comment_right" {% if !collapsed || highlighted %}open{% endif %}>
 		<summary class="comment_data">
+			<!-- One line on a phone; `display: contents` on desktop -->
+			<span class="comment_meta">
 			{% if author.name != "[deleted]" %}
 				<a class="comment_author {{ author.distinguished }} {% if author.name == post_author %}op{% endif %}" href="/user/{{ author.name }}">u/{{ author.name }}</a>
 			{% else %}
@@ -23,17 +25,22 @@
 			{% if author.flair.flair_parts.len() > 0 %}
 				<small class="author_flair">{% call utils::render_flair(author.flair.flair_parts) %}</small>
 			{% endif %}
+			</span>
+			<!-- Phones only, before what it opens so it stays put: shows the awards, the edit time and the actions (comment-collapse.js) -->
+			<button type="button" class="comment_more" aria-expanded="false" aria-label="Comment actions">&ctdot;</button>
 			{% if !awards.is_empty() && !hide_awards %}
+			<span class="comment_awards">
 			<span class="dot">&bull;</span>
 			{% for award in awards.clone() %}
 			<span class="award" title="{{ award.name }}">
 				<img alt="{{ award.name }}" src="{{ award.icon_url }}" width="16" height="16"/>
 			</span>
 			{% endfor %}
+			</span>
 			{% endif %}
 			<!-- Actions ride the meta row (HN-style, right after the meta
-			     cluster); desktop reveals them on hover, mobile wraps them
-			     to a second line, collapsed comments hide them -->
+			     cluster); desktop reveals them on hover, a phone behind
+			     .comment_more, collapsed comments hide them -->
 			<span class="comment_footer">
 				{% if parent_kind == "t3" && replies.len() > 0 %}
 				<button type="button" class="collapse_children">collapse thread</button>

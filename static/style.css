@@ -1457,7 +1457,9 @@ a.search_subreddit:hover {
     min-width: 0;
 }
 
-.comment:has([id]) .comment_data > * {
+.comment:has([id]) .comment_data > *,
+.comment_meta > *,
+.comment_awards > * {
     margin-right: 5px;
 }
 
@@ -1935,6 +1937,15 @@ summary.comment_data {
     color: var(--or-meta);
     list-style: none;
     min-height: 22px;
+}
+
+.oldreddit .comment_meta,
+.oldreddit .comment_awards {
+    display: contents;
+}
+
+.oldreddit .comment_more {
+    display: none;
 }
 
 .oldreddit summary.comment_data::-webkit-details-marker {
@@ -3064,21 +3075,73 @@ th {
         display: none;
     }
 
-    /* Comments: thumb-sized toggles; actions wrap onto their own line
-       inside the summary (no hover on touch) */
+    /* Comments: the text leads and the header is one quiet line. A tap anywhere on that line
+       collapses, so the toggle needs no box. */
     .oldreddit summary.comment_data {
         font-size: 12px;
         min-height: 34px;
         flex-wrap: wrap;
+        gap: 0 8px;
     }
 
-    /* The actions start past the toggle's column (28px box + 8px gap - 3px pull), so a tap just
-       below [−] lands on the summary and still collapses. Save sits alone at the far edge. */
+    .oldreddit summary.comment_data::before {
+        width: 28px;
+        height: 34px;
+        margin: 0 -4px 0 -6px;
+        border: 0;
+        font-size: 15px;
+    }
+
+    /* A long name or flair is cut short instead of taking a second line */
+    .oldreddit .comment_meta {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: 1 1 0;
+        min-width: 0;
+        white-space: nowrap;
+    }
+
+    .oldreddit .comment_meta > * {
+        flex: none;
+        margin-right: 0;
+    }
+
+    .oldreddit .comment_meta > .comment_author,
+    .oldreddit .comment_meta > .author_flair {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .oldreddit .comment_meta > .author_flair {
+        flex-shrink: 4;
+    }
+
+    .oldreddit .comment_score_inline {
+        font-weight: 400;
+        color: var(--or-meta);
+    }
+
+    /* Both start past the toggle's column, so a tap just below [−] still collapses */
+    .oldreddit .comment_awards,
     .oldreddit summary.comment_data .comment_footer {
+        display: flex;
+        flex-wrap: wrap;
         flex-basis: 100%;
         gap: 8px;
         box-sizing: border-box;
-        padding-left: 33px;
+        padding-left: 26px;
+    }
+
+    /* Tight enough that save stays left of the "⋯" column on a 320px screen */
+    .oldreddit summary.comment_data .comment_footer {
+        gap: 0;
+    }
+
+    .oldreddit .comment_awards > .dot {
+        display: none;
     }
 
     .oldreddit .comment_footer a,
@@ -3086,22 +3149,11 @@ th {
         padding: 8px 6px;
     }
 
-    .oldreddit .comment_footer .save_inline_comment {
-        margin-left: auto;
-    }
-
-    .oldreddit summary.comment_data::before {
-        width: 28px;
-        height: 28px;
-        margin-left: -3px;
-        border-radius: 6px;
-        font-size: 13px;
-    }
-
     .oldreddit .comment_body {
-        font-size: 14px;
-        line-height: 1.6;
-        padding: 4px 5px;
+        font-size: 16px;
+        line-height: 1.5;
+        padding: 0 5px 4px;
+        margin-top: 0;
     }
 
     .oldreddit .comment_right {
@@ -3160,6 +3212,28 @@ th {
         display: none;
     }
 
+}
+
+/* Phone comments keep their extras behind "⋯". Without scripts the button could not open them, so it
+   stays hidden and the extras stay visible. Last, to win over the phone rules above. */
+@media screen and (max-width: 800px) and (scripting: enabled) {
+    .oldreddit details[open] > summary.comment_data > .comment_more {
+        display: block;
+        width: 44px;
+        height: 34px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: var(--or-meta);
+        font-size: 16px;
+        cursor: pointer;
+    }
+
+    .oldreddit summary.comment_data:has(> .comment_more[aria-expanded="false"]) :is(.comment_footer, .comment_awards, .edited),
+    .oldreddit details:not([open]) > summary.comment_data :is(.comment_awards, .edited) {
+        display: none;
+    }
 }
 
 @media screen and (max-width: 580px) {
