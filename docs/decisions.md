@@ -383,3 +383,8 @@ Consequence: read the code a commit replaces before calling it cosmetic. Rewrite
 Why: links on Reddit carry campaign and click ids (`utm_*`, `fbclid`, YouTube's `si`) that tell the site where the reader came from. Upstream PR #460 does it with the `clearurls` crate behind a setting.
 Decision: `tracking.rs`, a short list of names matched exactly, always on, no crate and no setting. Applied in `format_url` (link posts) and `rewrite_urls` (every body). A link's visible text stays as its author wrote it.
 Consequence: a name goes on the general list only if no page needs it; names other sites use for real things (`s`, `t`, `si`) are listed per site.
+
+## 2026-12-28 — Saving happens in place; phone comments lead with the text
+Why: save sat beside the collapse toggle, so the owner hit it by accident, and each save reloaded the thread. Moving it away (v0.46.5) made the row taller, and the owner called the header busy and the text small beside it.
+Decision: `static/save.js` posts the form without `redirect` and the server answers 204; any other status, a login page's 200 included, counts as not saved. On a phone the header is one line, `⋯` opens the rest, and comment text is 16px.
+Consequence: a new comment action goes behind `⋯`, never into the phone header, and never under a toggle. The plain form stays, and without scripts everything is visible. `.comment_more` comes before what it opens, or opening the awards moves it. Known limit: at 320px save can still sit under `⋯`.
