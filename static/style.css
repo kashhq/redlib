@@ -1603,6 +1603,7 @@ summary.comment_data {
     --or-num-quiet: color-mix(in srgb, var(--text) 44%, var(--post));
     --or-rule: color-mix(in srgb, var(--text) 16%, var(--post));
     --or-chip: color-mix(in srgb, var(--text) 24%, var(--post));
+    --or-band: color-mix(in srgb, var(--text) 4%, var(--post)); /* ground of a phone comment's header */
 
     /* Comment depth ramp: one accent hue stepping lighter with depth. */
     --or-d1: var(--accent);
@@ -3092,6 +3093,24 @@ th {
         font-size: 15px;
     }
 
+    /* The band groups the header with what "⋯" opens and shows where each comment starts. It costs
+       contrast, so what sits on it is a step stronger than on desktop. Threads only (`.thread`):
+       profiles and search share these classes with other markup. */
+    .oldreddit .thread details.comment_right[open] > summary.comment_data {
+        margin-left: -9px; /* cancels .comment_right's padding */
+        padding-left: 9px;
+        background: var(--or-band);
+    }
+
+    .oldreddit .thread summary.comment_data,
+    .oldreddit .thread summary.comment_data :is(.created, .comment_footer, .collapse_children) {
+        color: var(--or-meta-strong);
+    }
+
+    .oldreddit .thread summary.comment_data :is(.comment_author.op, .new_mark) {
+        color: color-mix(in srgb, var(--accent) 80%, var(--text)); /* Paper 5.5:1 on the band */
+    }
+
     /* A long name or flair is cut short instead of taking a second line */
     .oldreddit .comment_meta {
         display: flex;
@@ -3144,6 +3163,11 @@ th {
         padding: 8px 6px;
     }
 
+    /* In line with the name above */
+    .oldreddit .comment_footer > :first-child {
+        padding-left: 0;
+    }
+
     .oldreddit .comment_body {
         font-size: 14px;
         line-height: 1.6;
@@ -3155,8 +3179,29 @@ th {
         padding: 9px 0 9px 9px;
     }
 
+    /* The gaps follow the thread: 6px under the header, 10px to a reply, 16px to a sibling, 24px to
+       the next thread. No vertical padding on .comment_right: it would add up at every level. */
+    .oldreddit .thread :is(.comment_body, .comment_body_filtered) {
+        padding: 6px 5px 10px;
+        margin: 0;
+    }
+
+    .oldreddit .thread .comment_right {
+        padding: 0 0 0 9px;
+    }
+
+    .oldreddit .deeper_replies {
+        display: inline-block;
+        padding: 8px 0 10px;
+    }
+
     .oldreddit .replies > .comment {
         margin-left: 10px;
+    }
+
+    /* The gap also breaks the rail siblings share */
+    .oldreddit .replies > .comment + .comment {
+        margin-top: 6px;
     }
 
     /* Bottom tab bar (markup in base.html; hidden above 800px by the
@@ -3217,10 +3262,11 @@ th {
         width: 44px;
         height: 34px;
         margin: 0;
-        padding: 0;
+        padding: 0 5px 0 0; /* ends where .comment_body does */
+        text-align: right;
         border: 0;
         background: none;
-        color: var(--or-meta);
+        color: var(--or-meta-strong);
         font-size: 16px;
         cursor: pointer;
     }
