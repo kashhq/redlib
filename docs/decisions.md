@@ -384,6 +384,11 @@ Why: links on Reddit carry campaign and click ids (`utm_*`, `fbclid`, YouTube's 
 Decision: `tracking.rs`, a short list of names matched exactly, always on, no crate and no setting. Applied in `format_url` (link posts) and `rewrite_urls` (every body). A link's visible text stays as its author wrote it.
 Consequence: a name goes on the general list only if no page needs it; names other sites use for real things (`s`, `t`, `si`) are listed per site.
 
+## 2026-12-28 — A band behind the phone comment header
+Why: the controls looked afloat and replies ran together. A line-up of `⋯` with a wider sibling gap was tried first; the owner wanted a highlight, and renderings with the actions open settled it: without one, "save" sits closer to the text than to its own header.
+Decision: open comments in a thread get `--or-band` (4% text) behind the header and its actions. Text on it is `--or-meta-strong`, accents are mixed 80% with the text color, `⋯` ends where the text does. Gaps: 6px under the header, 10px to a reply, 16px to a sibling, 24px to the next thread.
+Consequence: `.comment_right` has no vertical padding in a thread, because it added up at every level. Rejected: 8% (heavier than a one-line reply), top level only, hairlines, a band only while the actions are open. If dense threads feel striped, try 3% first. The rules are scoped to `.thread`: profiles and search share the classes with other markup.
+
 ## 2026-12-28 — Saving happens in place; phone comments lead with the text
 Why: save sat beside the collapse toggle, so the owner hit it by accident, and each save reloaded the thread. Moving it away (v0.46.5) made the row taller, and the owner called the header busy and the text small beside it.
 Decision: `static/save.js` posts the form without `redirect` and the server answers 204; any other status, a login page's 200 included, counts as not saved. On a phone the header is one line, `⋯` opens the rest. Comment text stays 14px and the score bold: 16px and a grey score shipped in v0.46.7, and the owner took both back.

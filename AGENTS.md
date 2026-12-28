@@ -35,7 +35,7 @@ Rust + hyper + Askama (server-rendered HTML), vanilla CSS/JS. No frontend framew
 - **Any change to `static/` or `templates/` needs a version bump in BOTH `Cargo.toml` and `Cargo.lock`** (`cargo update -w`) — CSS/JS cache-busting is `?v={CARGO_PKG_VERSION}`, and CI's `cargo build --locked` fails on a desynced lockfile.
 - Bump `SW_VERSION` in `sw.js` on any cache-policy change; the activate handler prunes old generations by prefix.
 - Element-level selectors for the site header are scoped `nav:where(:not(#tabbar))` — `:where()` keeps specificity at zero. Scope any new landmark elements the same way.
-- Phone comments: the header stays one line (name, score, time, flair) the score stands out from the time, and the text is the largest thing (14px, the owner's pick over 16px). New actions go behind `⋯` (`.comment_more`), never into the header or under a toggle (`docs/decisions.md` 2026-12-28).
+- Phone comments: the header stays one line (name, score, time, flair) on a faint band (`--or-band`), the score stands out from the time, and the text is the largest thing (14px, the owner's pick over 16px). New actions go behind `⋯` (`.comment_more`), never into the header or under a toggle (`docs/decisions.md` 2026-12-28).
 - Comment styling: body text uses `--or-body` (82% mix), not the 66% visited tone. Depth = indentation first (20px/level), color ramp (`--or-d1..d5`) second.
 - Contrast is verified, not eyeballed: body text ≥ 7:1, accents ≥ 4.5:1 on `--post`. Key ratios are documented in comments next to the palettes in `style.css`.
 
