@@ -393,3 +393,8 @@ Consequence: `.comment_right` has no vertical padding in a thread, because it ad
 Why: save sat beside the collapse toggle, so the owner hit it by accident, and each save reloaded the thread. Moving it away (v0.46.5) made the row taller, and the owner called the header busy and the text small beside it.
 Decision: `static/save.js` posts the form without `redirect` and the server answers 204; any other status, a login page's 200 included, counts as not saved. On a phone the header is one line, `⋯` opens the rest. Comment text stays 14px and the score bold: 16px and a grey score shipped in v0.46.7, and the owner took both back.
 Consequence: a new comment action goes behind `⋯`, never into the phone header, and never under a toggle. The plain form stays, and without scripts everything is visible. `.comment_more` comes before what it opens, or opening the awards moves it. Known limit: at 320px save can still sit under `⋯`.
+
+## 2027-01-02 — Dependency update: what was held back
+Why: the weekly update takes releases at least 7 days old. wreq and wreq-util decide how Reddit sees us and move alone (#114).
+Decision: minors and patches, plus rusqlite 0.44 (its bundled SQLite fixes RUSTSEC-2026-0459), brotli 9, base64 0.23, toml 1 and pretty_env_logger 0.6. `http2` stays at 0.5.16: it is wreq's HTTP/2 stack, so it moves with wreq (`cargo update` takes it unless pinned back with `--precise`). askama 0.16 (every `{% call %}` needs `{% endcall %}`) and hyper 1 (a server rewrite) are jobs of their own.
+Consequence: chrono stays, though RUSTSEC-2026-0543 marks it unmaintained: replacing it is not an update.
