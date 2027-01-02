@@ -3,7 +3,7 @@ name = "redlib"
 description = " Alternative private front-end to Reddit"
 license = "AGPL-3.0-only"
 repository = "https://github.com/redlib-org/redlib"
-version = "0.46.9"
+version = "0.46.10"
 authors = [
     "Matthew Esposito <matt+cargo@matthew.science>",
     "spikecodes <19519553+spikecodes@users.noreply.github.com>",
@@ -22,7 +22,7 @@ clap = { version = "4.4.11", default-features = false, features = [
     "env",
     "derive",
 ] }
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 regex = "1.10.2"
 serde = { version = "1.0.193", features = ["derive"] }
 cookie = "0.18.0"
@@ -40,14 +40,14 @@ time = { version = "0.3.31", features = ["local-offset"] }
 url = "2.5.0"
 rust-embed = { version = "8.1.0", features = ["include-exclude"] }
 libflate = "2.0.0"
-brotli = { version = "7.0.0", features = ["std"] }
-toml = "0.8.8"
+brotli = { version = "9.1.6", features = ["std"] }
+toml = "1.2.3"
 build_html = "2.4.0"
 uuid = { version = "1.6.1", features = ["v4"] }
-base64 = "0.22.1"
+base64 = "0.23.1"
 fastrand = "2.0.1"
 log = "0.4.20"
-pretty_env_logger = "0.5.0"
+pretty_env_logger = "0.6.0"
 dotenvy = "0.15.7"
 arc-swap = "1.7.1"
 pulldown-cmark = { version = "0.13.3", features = ["simd", "html"], default-features = false }
